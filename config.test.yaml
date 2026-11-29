@@ -1,0 +1,23 @@
+device:
+  host: 192.168.2.189
+  port: 5555
+
+output:
+  dir: feed
+  base_url: ""
+  max_items: 50
+
+max_per_run: 4
+stop_after_known: 3
+db_path: werss.db
+
+humanize:
+  dwell_per_char: 0.01
+  dwell_min: 2
+  dwell_max: 8
+  scroll_max: 2
+
+accounts:
+  - name: "果壳"
+    slug: guoke
+    schedule: "09:30"

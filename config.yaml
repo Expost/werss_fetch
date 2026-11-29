@@ -1,0 +1,46 @@
+device:
+  host: 192.168.2.189
+  port: 5555
+
+output:
+  dir: feed
+  base_url: ""
+  max_items: 50
+
+max_per_run: 6
+stop_after_known: 3
+db_path: werss.db
+
+ocr:
+  backend: lite      # rapid = RapidOCR(准) / lite = 纯 numpy(快一倍)
+
+# 调度：每个号计划时间前后 ±jitter_min 分钟，每天有 skip_day_prob 概率不跑
+jitter_min: 12
+skip_day_prob: 0.14
+retry_minutes: 30
+gap_min: 25
+gap_max: 90
+
+humanize:
+  dwell_per_char: 0.025   # 秒/字 ≈ 40 字/秒，快速浏览
+  dwell_min: 5
+  dwell_max: 60
+  scroll_max: 4
+  read_full_prob: 0.5
+
+accounts:
+  - name: "果壳"
+    slug: guoke
+    schedule: "09:30"
+  - name: "丁香医生"
+    slug: dingxiang
+    schedule: "10:20"
+  - name: "差评X.PIN"
+    slug: chaping
+    schedule: "13:10"
+  - name: "L先生说"
+    slug: lxiansheng
+    schedule: "16:40"
+  - name: "越女事务所"
+    slug: yuenv
+    schedule: "21:05"

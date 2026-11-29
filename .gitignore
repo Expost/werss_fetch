@@ -1,0 +1,28 @@
+# 本地虚拟环境
+.venv/
+venv/
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# 运行数据（每台机器/手机自己的）
+werss.db
+werss.lock
+runs.log
+web.log
+*.log
+alert.json
+fails.json
+runs.jsonl
+
+# 生成产物
+feed/
+samples/
+
+# 编辑器 / 系统
+.DS_Store
+.idea/
+.vscode/

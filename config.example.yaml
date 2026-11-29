@@ -1,0 +1,27 @@
+# werss_fetch 配置示例
+device:
+  host: 192.168.2.189     # 手机局域网 IP
+  port: 5555
+
+output:
+  dir: feed               # feed/<slug>/rss.xml
+  base_url: ""            # 需要自定义域名时填，仅用于 feed 内的跳转链接
+  max_items: 50           # 每个 feed 保留多少条
+
+max_per_run: 4            # 单号单次最多点开几篇
+stop_after_known: 3       # 连续几篇已收录就停
+db_path: werss.db
+
+humanize:
+  dwell_per_char: 0.04    # 每字停留秒数
+  dwell_min: 8            # 最短停留
+  dwell_max: 120          # 最长停留
+  scroll_max: 4           # 最多滚几屏
+
+accounts:
+  - name: "果壳"
+    slug: guoke
+    schedule: "09:30"
+  - name: "另一个公众号"
+    slug: another
+    schedule: "21:10"

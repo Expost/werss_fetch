@@ -1,0 +1,134 @@
+"""SQLite 存储。库是唯一的真源，rss.xml 每次由库重建。"""
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS accounts (
+    slug       TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    max_mid    INTEGER NOT NULL DEFAULT 0,
+    max_idx    INTEGER NOT NULL DEFAULT 0,
+    last_run   TEXT,
+    next_due   TEXT,
+    last_result TEXT
+);
+CREATE TABLE IF NOT EXISTS articles (
+    guid        TEXT PRIMARY KEY,
+    slug        TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    url         TEXT NOT NULL,
+    publish_ts  INTEGER,
+    publish_text TEXT,
+    author      TEXT,
+    mid         INTEGER,
+    idx         INTEGER,
+    biz         TEXT,
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_articles_slug_ts ON articles(slug, publish_ts DESC);
+"""
+
+
+class Store:
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._conn() as c:
+            c.executescript(SCHEMA)
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(accounts)")}
+            for col, ddl in (
+                ("max_idx", "INTEGER NOT NULL DEFAULT 0"),
+                ("next_due", "TEXT"),
+                ("last_result", "TEXT"),
+            ):
+                if col not in cols:
+                    c.execute(f"ALTER TABLE accounts ADD COLUMN {col} {ddl}")
+
+    @contextmanager
+    def _conn(self):
+        c = sqlite3.connect(self.path)
+        c.row_factory = sqlite3.Row
+        try:
+            yield c
+            c.commit()
+        finally:
+            c.close()
+
+    # ---------- 账号 ----------
+    def ensure_account(self, slug: str, name: str) -> None:
+        with self._conn() as c:
+            c.execute("INSERT OR IGNORE INTO accounts(slug, name) VALUES (?,?)", (slug, name))
+
+    def watermark(self, slug: str) -> tuple[int, int]:
+        """水位线是 (mid, idx)：一次群发可能有多篇图文，mid 相同 idx 不同。"""
+        with self._conn() as c:
+            row = c.execute("SELECT max_mid, max_idx FROM accounts WHERE slug=?", (slug,)).fetchone()
+            return (int(row["max_mid"]), int(row["max_idx"])) if row else (0, 0)
+
+    def set_watermark(self, slug: str, mid: int, idx: int) -> None:
+        with self._conn() as c:
+            c.execute("UPDATE accounts SET max_mid=?, max_idx=?, last_run=? WHERE slug=?",
+                      (mid, idx, datetime.now(timezone.utc).isoformat(timespec="seconds"), slug))
+
+    # ---------- 文章 ----------
+    def has(self, guid: str) -> bool:
+        with self._conn() as c:
+            return c.execute("SELECT 1 FROM articles WHERE guid=?", (guid,)).fetchone() is not None
+
+    def save(self, art: dict) -> bool:
+        """返回 True 表示新插入。"""
+        with self._conn() as c:
+            cur = c.execute(
+                """INSERT OR IGNORE INTO articles
+                   (guid, slug, title, url, publish_ts, publish_text, author, mid, idx, biz, created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                (art["guid"], art["slug"], art["title"], art["url"], art.get("publish_ts"),
+                 art.get("publish_text"), art.get("author"), art.get("mid"), art.get("idx"),
+                 art.get("biz"), datetime.now(timezone.utc).isoformat(timespec="seconds")),
+            )
+            return cur.rowcount > 0
+
+    def refresh_meta(self, art: dict) -> bool:
+        """补全已存在文章的元数据（早期版本抓到过没有发布时间的行）。返回 True 表示有更新。"""
+        if not art.get("publish_ts"):
+            return False
+        with self._conn() as c:
+            cur = c.execute(
+                """UPDATE articles
+                   SET publish_ts = ?,
+                       publish_text = COALESCE(NULLIF(?, ''), publish_text),
+                       title = ?, url = ?
+                   WHERE guid = ? AND (publish_ts IS NULL OR publish_ts = 0)""",
+                (art.get("publish_ts"), art.get("publish_text") or "",
+                 art.get("title") or "", art.get("url") or "", art["guid"]),
+            )
+            return cur.rowcount > 0
+
+    def articles(self, slug: str, limit: int = 50) -> list[dict]:
+        with self._conn() as c:
+            rows = c.execute(
+                "SELECT * FROM articles WHERE slug=? ORDER BY publish_ts DESC, mid DESC LIMIT ?",
+                (slug, limit)).fetchall()
+            return [dict(r) for r in rows]
+
+    # ---------- 调度 ----------
+    def next_due(self, slug: str) -> str | None:
+        with self._conn() as c:
+            row = c.execute("SELECT next_due FROM accounts WHERE slug=?", (slug,)).fetchone()
+            return row["next_due"] if row else None
+
+    def set_next_due(self, slug: str, when: str) -> None:
+        with self._conn() as c:
+            c.execute("UPDATE accounts SET next_due=? WHERE slug=?", (when, slug))
+
+    def set_last_result(self, slug: str, text: str) -> None:
+        with self._conn() as c:
+            c.execute("UPDATE accounts SET last_result=? WHERE slug=?", (text, slug))
+
+    def count(self, slug: str) -> int:
+        with self._conn() as c:
+            return c.execute("SELECT COUNT(*) n FROM articles WHERE slug=?", (slug,)).fetchone()["n"]

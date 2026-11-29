@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>公众号抓取</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin:0; padding:12px 12px 40px; font:15px/1.5 -apple-system,system-ui,sans-serif;
+         background:#0f1115; color:#e6e6e6; }
+  h2 { font-size:14px; color:#8b93a1; font-weight:500; margin:22px 0 8px; letter-spacing:.5px; }
+  header { display:flex; justify-content:space-between; align-items:center; gap:8px;
+           padding:10px 12px; background:#181b22; border-radius:10px; font-size:13px; color:#9aa4b2; }
+  header b { color:#e6e6e6; font-weight:600; }
+  .card { background:#181b22; border-radius:12px; padding:12px; margin-bottom:8px; }
+  .row { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+  .name { font-weight:600; font-size:16px; }
+  .meta { color:#8b93a1; font-size:12px; margin-top:4px; }
+  .btns { display:flex; gap:8px; margin-top:10px; }
+  button { flex:1; padding:10px; border:0; border-radius:8px; background:#2a3040; color:#e6e6e6;
+           font-size:14px; }
+  button.primary { background:#2f6df6; }
+  button.danger { background:#3a2230; color:#ff9bb0; }
+  input { width:100%; padding:10px; margin-bottom:8px; border-radius:8px; border:1px solid #2a3040;
+          background:#12151b; color:#e6e6e6; font-size:15px; }
+  pre { background:#12151b; border-radius:8px; padding:10px; font-size:12px; line-height:1.45;
+        white-space:pre-wrap; word-break:break-all; max-height:300px; overflow:auto; margin:0; }
+  .item { padding:6px 0; border-bottom:1px solid #222733; font-size:13px; }
+  .item:last-child { border:0; }
+  .recs { margin-top:10px; padding-top:8px; border-top:1px solid #222733; }
+  .recs .item a { font-size:13px; line-height:1.4; }
+  #status { margin:8px 2px 0; font-size:12px; color:#9aa4b2; }
+  #status b { color:#e6e6e6; font-weight:600; }
+  #toast { position:fixed; left:50%; top:10px; z-index:9; transform:translate(-50%,-160%);
+           max-width:92vw; padding:10px 14px; border-radius:10px; background:#1f6f43; color:#eaf7ef;
+           font-size:13px; box-shadow:0 6px 20px rgba(0,0,0,.45); transition:transform .25s ease; }
+  #toast.show { transform:translate(-50%,0); }
+  #toast.bad { background:#6f1f2e; color:#ffdfe4; }
+  .runrow { display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
+  .badge { background:#6f1f2e; color:#ff9bb0; font-size:11px; padding:1px 6px;
+           border-radius:6px; margin-left:6px; vertical-align:middle; }
+  .item.bad .runrow span:first-child { color:#ff9bb0; }
+  pre.detail { margin-top:6px; max-height:260px; font-size:11px; background:#0d1016; }
+  details > summary { cursor:pointer; }
+  a { color:#6ea8ff; text-decoration:none; word-break:break-all; }
+  .dot { display:inline-block; width:7px; height:7px; border-radius:50%; background:#3ddc84; margin-right:6px; }
+  .dot.busy { background:#ffb020; }
+  .dot.bad { background:#ff4d5e; }
+  .alert { background:#4a1620; border:1px solid #8d2739; color:#ffdbe2; border-radius:12px;
+           padding:12px; margin:8px 0 4px; font-size:13px; line-height:1.55; }
+  .alert b { color:#fff; font-size:14px; }
+  .alert .meta { color:#ffb3c0; margin-top:4px; }
+  .alert a { color:#ffd0d8; }
+</style>
+</head>
+<body>
+
+<header>
+  <span><span id="dot" class="dot"></span><b id="dev">-</b></span>
+  <span>队列 <b id="q">0</b></span>
+</header>
+<div id="status">状态未知</div>
+<div class="meta" id="sub" style="margin:8px 2px 0"></div>
+<div id="toast"></div>
+<div id="alert" class="alert" style="display:none"></div>
+
+<h2>公众号</h2>
+<div id="list"></div>
+
+<h2>添加</h2>
+<input id="an" placeholder="公众号名称（例如 果壳）">
+<input id="as" placeholder="slug（英文，例如 guoke）">
+<input id="at" type="time" value="09:30">
+<button class="primary" onclick="add()">添加</button>
+
+<h2>测试抓取</h2>
+<input id="tn" placeholder="公众号名称">
+<input id="tc" type="number" value="3" min="1" max="10">
+<button class="primary" onclick="doTest()">开始抓取</button>
+<pre id="out" style="margin-top:8px">（结果会显示在这里）</pre>
+
+<h2>抓取记录</h2>
+<div id="runs" class="card" style="padding:6px 12px"></div>
+
+<details style="margin-top:14px">
+  <summary class="meta">系统日志</summary>
+  <pre id="log" style="margin-top:8px"></pre>
+</details>
+
+<script>
+var state = { accounts: [] };
+
+var openRecs = {};   // slug -> "loading" | [文章]
+var RUNS = [];
+var openRun = "";
+var lastId = null;   // 上一次抓取的 id，用来判断"刚抓完"
+var lastState = null;
+
+function el(id) { return document.getElementById(id); }
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+}
+
+function refresh() {
+  fetch("/api/state").then(function(r){ return r.json(); }).then(function(s){
+    state = s;
+    el("dev").textContent = (s.device || "").split("/").pop() || "未知";
+    el("q").textContent = s.queue;
+    el("dot").className = "dot" + (s.queue > 0 ? " busy" : "") + (s.alert ? " bad" : "");
+    el("sub").textContent = s.lan ? ("订阅地址 http://" + s.lan + ":" + s.port + "/feed/") : "";
+    lastState = s;
+    renderAlert(s.alert);
+    updateStatus();
+    maybeToast(s);
+    render();
+  }).catch(function(){});
+}
+
+function render() {
+  var box = el("list");
+  if (!state.accounts.length) {
+    box.innerHTML = "<div class=card>还没有公众号，先在下面添加一个</div>";
+    return;
+  }
+  var base = state.lan ? ("http://" + state.lan + ":" + state.port + "/feed/") : "/feed/";
+  var html = "";
+  for (var i = 0; i < state.accounts.length; i++) {
+    var a = state.accounts[i];
+    var nd = a.next_due ? a.next_due.replace("T"," ").slice(5,16) : "未排期";
+    html += "<div class=card>" +
+      "<div class=row><span class=name>" + esc(a.name) +
+      (a.fails ? "<span class=badge>失败 " + a.fails + " 次</span>" : "") + "</span>" +
+      "<span class=meta>" + esc(a.schedule) + "</span></div>" +
+      "<div class=meta>下次 " + esc(nd) + " · 已存 " + a.count + " 篇 · " +
+      "<a href='" + base + esc(a.slug) + ".xml' target=_blank>rss</a> · " +
+      "<a href='javascript:void 0' onclick=\"toggleRecs('" + esc(a.slug) + "')\">" +
+      (openRecs[a.slug] ? "收起" : "记录") + "</a></div>" +
+      "<div class=btns>" +
+      "<button class=primary onclick=\"runOne('" + esc(a.name) + "')\">立刻抓取</button>" +
+      "<button onclick=\"quickTest('" + esc(a.name) + "')\">测试</button>" +
+      "<button class=danger onclick=\"del('" + esc(a.slug) + "')\">删除</button>" +
+      "</div>" + recsHtml(openRecs[a.slug]) + "</div>";
+  }
+  box.innerHTML = html;
+}
+
+function renderAlert(a) {
+  var box = el("alert");
+  if (!a) { box.style.display = "none"; box.innerHTML = ""; return; }
+  var since = (a.since || "").replace("T", " ").slice(0, 19);
+  box.style.display = "block";
+  box.innerHTML =
+    "<b>⚠ 抓取通道异常</b>" +
+    "<div>" + esc(a.message) + "</div>" +
+    "<div class=meta>首次发现 " + esc(since) + (a.slug ? " · " + esc(a.slug) : "") + "</div>" +
+    "<div class=meta>处理：在微信打开 " +
+    "<a href='http://debugxweb.qq.com/?inspector=true'>debugxweb.qq.com/?inspector=true</a>，" +
+    "再点「立刻抓取」或等下次定时；能正常打开文章后这条提醒会自动消失。</div>";
+}
+
+function fmtElapsed(started) {
+  var t = Date.parse(started || "");
+  if (!t) return "";
+  var s = Math.max(0, Math.floor((Date.now() - t) / 1000));
+  var m = Math.floor(s / 60);
+  return (m > 0 ? m + " 分 " : "") + (s % 60) + " 秒";
+}
+
+function fmtTime(iso) {
+  if (!iso) return "";
+  return String(iso).replace("T", " ").slice(5, 16);
+}
+
+function updateStatus() {
+  var s = lastState;
+  var box = el("status");
+  if (!s) return;
+  if (s.running) {
+    box.innerHTML = "<span class='dot busy'></span>正在抓取 <b>" + esc(s.running.title) + "</b> · " +
+                    fmtElapsed(s.running.started) + "（请勿操作手机）";
+  } else if (s.last && s.last.finished) {
+    box.innerHTML = "<span class='dot'></span>空闲 · 上次 " + fmtTime(s.last.finished) + " " +
+                    esc(s.last.title) + " " + esc(s.last.summary || s.last.state);
+  } else {
+    box.innerHTML = "<span class='dot'></span>空闲 · 还没抓过";
+  }
+}
+
+function maybeToast(s) {
+  if (!s.last || !s.last.id) return;
+  if (lastId === null) { lastId = s.last.id; return; }   // 首次加载不弹
+  if (s.last.id === lastId) return;
+  lastId = s.last.id;
+  var ok = s.last.state === "完成";
+  showToast((ok ? "✓ " : "✗ ") + s.last.title + " " + (s.last.summary || s.last.state), ok);
+  loadRuns();
+}
+
+function showToast(msg, ok) {
+  var t = el("toast");
+  t.textContent = msg;
+  t.className = (ok === false ? "bad " : "") + "show";
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(function(){ t.className = ok === false ? "bad" : ""; }, 8000);
+}
+
+function loadRuns() {
+  fetch("/api/runs?limit=30").then(function(r){ return r.json(); }).then(function(d){
+    RUNS = d.runs || [];
+    renderRuns();
+  }).catch(function(){});
+}
+
+function renderRuns() {
+  var box = el("runs");
+  if (!RUNS.length) { box.innerHTML = "<div class=meta>还没有抓取记录</div>"; return; }
+  var h = "";
+  for (var i = 0; i < RUNS.length; i++) {
+    var r = RUNS[i];
+    var open = openRun === r.id;
+    h += "<div class='item" + (r.state === "失败" ? " bad" : "") + "'>" +
+         "<div class=runrow onclick=\"toggleRun('" + esc(r.id) + "')\">" +
+         "<span>" + fmtTime(r.finished || r.started) + " · " + esc(r.title) + (r.kind === "test" ? "（测试）" : "") + "</span>" +
+         "<span class=meta>" + esc(r.summary || r.state) + " ›</span></div>";
+    if (open) {
+      var logs = r.logs;
+      h += "<pre class=detail>" + esc(logs ? logs.join("\n") : "（没有详细日志）") + "</pre>";
+    }
+    h += "</div>";
+  }
+  box.innerHTML = h;
+}
+
+function toggleRun(id) {
+  if (openRun === id) { openRun = ""; renderRuns(); return; }
+  openRun = id;
+  renderRuns();
+  fetch("/api/runs?id=" + encodeURIComponent(id)).then(function(r){ return r.json(); })
+    .then(function(d){
+      for (var i = 0; i < RUNS.length; i++) if (RUNS[i].id === id) RUNS[i] = d;
+      renderRuns();
+    }).catch(function(){});
+}
+
+function recsHtml(rec) {
+  if (!rec) return "";
+  if (rec === "loading") return "<div class=recs><div class=meta>加载中…</div></div>";
+  if (!rec.length) return "<div class=recs><div class=meta>还没有抓取记录</div></div>";
+  var h = "<div class=recs>";
+  for (var i = 0; i < rec.length; i++) {
+    h += "<div class=item><a href='" + esc(rec[i].url) + "' target=_blank>" + esc(rec[i].title) + "</a>" +
+         "<div class=meta>" + esc(rec[i].time || "-") + "</div></div>";
+  }
+  return h + "</div>";
+}
+
+function toggleRecs(slug) {
+  if (openRecs[slug]) { delete openRecs[slug]; render(); return; }
+  openRecs[slug] = "loading";
+  render();
+  fetch("/api/articles?slug=" + encodeURIComponent(slug)).then(function(r){ return r.json(); })
+    .then(function(d){ openRecs[slug] = d.articles || []; render(); })
+    .catch(function(){ openRecs[slug] = []; render(); });
+}
+
+function add() {
+  var name = el("an").value.trim();
+  var slug = el("as").value.trim();
+  var t = el("at").value;
+  if (!name || !slug) { alert("名称和 slug 都要填"); return; }
+  post("/api/accounts", { action:"add", name:name, slug:slug, schedule:t })
+    .then(function(r){ if (r.error) alert(r.error); el("an").value=""; el("as").value=""; refresh(); });
+}
+
+function del(slug) {
+  if (!confirm("删除这个公众号的配置？已经抓到的文章和 rss 会保留")) return;
+  post("/api/accounts", { action:"del", slug:slug }).then(function(){ refresh(); });
+}
+
+function runOne(name) {
+  el("out").textContent = "已排队：" + name;
+  post("/api/run", { name:name }).then(function(r){ poll(r.job); });
+}
+
+function quickTest(name) {
+  el("tn").value = name;
+  el("out").textContent = "已排队测试：" + name;
+  post("/api/test", { name:name, count:el("tc").value }).then(function(r){ poll(r.job); });
+}
+
+function doTest() {
+  var name = el("tn").value.trim();
+  if (!name) { alert("填个公众号名"); return; }
+  el("out").textContent = "已排队：" + name;
+  post("/api/test", { name:name, count:el("tc").value }).then(function(r){ poll(r.job); });
+}
+
+function post(url, body) {
+  return fetch(url, { method:"POST", headers:{ "Content-Type":"application/json" },
+                      body: JSON.stringify(body) }).then(function(r){ return r.json(); });
+}
+
+function poll(id) {
+  fetch("/api/job?id=" + id).then(function(r){ return r.json(); }).then(function(j){
+    var text = "[" + j.state + "] " + j.title + "\n";
+    if (j.logs) text += j.logs.join("\n") + "\n";
+    if (j.result && j.result.length !== undefined) {
+      for (var i = 0; i < j.result.length; i++) {
+        var r = j.result[i];
+        text += "\n" + (i+1) + ". " + (r.time || "-") + "  " + r.title + "\n   " + r.url;
+      }
+    } else if (j.result) {
+      text += "\n" + JSON.stringify(j.result);
+    }
+    el("out").textContent = text;
+    if (j.state === "运行中" || j.state === "排队中") setTimeout(function(){ poll(id); }, 3000);
+    else refresh();
+  }).catch(function(){});
+}
+
+function logs() {
+  fetch("/api/log").then(function(r){ return r.json(); }).then(function(d){
+    el("log").textContent = d.lines.join("\n");
+  }).catch(function(){});
+}
+
+refresh();
+logs();
+loadRuns();
+setInterval(refresh, 5000);
+setInterval(logs, 5000);
+setInterval(updateStatus, 1000);
+setInterval(loadRuns, 20000);
+</script>
+</body>
+</html>
