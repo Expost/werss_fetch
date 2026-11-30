@@ -6,6 +6,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .textutil import clean_title
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
     slug       TEXT PRIMARY KEY,
@@ -14,7 +16,9 @@ CREATE TABLE IF NOT EXISTS accounts (
     max_idx    INTEGER NOT NULL DEFAULT 0,
     last_run   TEXT,
     next_due   TEXT,
-    last_result TEXT
+    last_result TEXT,
+    prefix_mid INTEGER NOT NULL DEFAULT 0,
+    init_floor_mid INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS articles (
     guid        TEXT PRIMARY KEY,
@@ -27,6 +31,7 @@ CREATE TABLE IF NOT EXISTS articles (
     mid         INTEGER,
     idx         INTEGER,
     biz         TEXT,
+    content_html TEXT,
     created_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_articles_slug_ts ON articles(slug, publish_ts DESC);
@@ -44,9 +49,14 @@ class Store:
                 ("max_idx", "INTEGER NOT NULL DEFAULT 0"),
                 ("next_due", "TEXT"),
                 ("last_result", "TEXT"),
+                ("prefix_mid", "INTEGER NOT NULL DEFAULT 0"),
+                ("init_floor_mid", "INTEGER NOT NULL DEFAULT 0"),
             ):
                 if col not in cols:
                     c.execute(f"ALTER TABLE accounts ADD COLUMN {col} {ddl}")
+            acols = {r["name"] for r in c.execute("PRAGMA table_info(articles)")}
+            if "content_html" not in acols:
+                c.execute("ALTER TABLE articles ADD COLUMN content_html TEXT")
 
     @contextmanager
     def _conn(self):
@@ -74,6 +84,26 @@ class Store:
             c.execute("UPDATE accounts SET max_mid=?, max_idx=?, last_run=? WHERE slug=?",
                       (mid, idx, datetime.now(timezone.utc).isoformat(timespec="seconds"), slug))
 
+    # ---------- 分组状态 ----------
+    def group_state(self, slug: str) -> tuple[int, int]:
+        """(prefix_mid, init_floor_mid)。
+
+        prefix_mid：最新的、且它和它上面所有更新都完整的 mid。
+        init_floor_mid：初始化时第 3 次更新的 mid；0 表示还没初始化。
+        """
+        with self._conn() as c:
+            row = c.execute(
+                "SELECT prefix_mid, init_floor_mid FROM accounts WHERE slug=?", (slug,)
+            ).fetchone()
+            return (int(row["prefix_mid"]), int(row["init_floor_mid"])) if row else (0, 0)
+
+    def set_group_state(self, slug: str, prefix_mid: int, init_floor_mid: int) -> None:
+        with self._conn() as c:
+            c.execute(
+                "UPDATE accounts SET prefix_mid=?, init_floor_mid=? WHERE slug=?",
+                (int(prefix_mid), int(init_floor_mid), slug),
+            )
+
     # ---------- 文章 ----------
     def has(self, guid: str) -> bool:
         with self._conn() as c:
@@ -81,14 +111,43 @@ class Store:
 
     def save(self, art: dict) -> bool:
         """返回 True 表示新插入。"""
+        title = clean_title(art.get("title") or "", art.get("content_text") or "",
+                            art.get("account") or "", art.get("publish_ts"))
         with self._conn() as c:
             cur = c.execute(
                 """INSERT OR IGNORE INTO articles
-                   (guid, slug, title, url, publish_ts, publish_text, author, mid, idx, biz, created_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                (art["guid"], art["slug"], art["title"], art["url"], art.get("publish_ts"),
+                   (guid, slug, title, url, publish_ts, publish_text, author, mid, idx, biz,
+                    content_html, created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (art["guid"], art["slug"], title, art["url"], art.get("publish_ts"),
                  art.get("publish_text"), art.get("author"), art.get("mid"), art.get("idx"),
-                 art.get("biz"), datetime.now(timezone.utc).isoformat(timespec="seconds")),
+                 art.get("biz"), art.get("content_html") or "",
+                 datetime.now(timezone.utc).isoformat(timespec="seconds")),
+            )
+            return cur.rowcount > 0
+
+    def enrich(self, art: dict) -> bool:
+        """已存在文章补全正文/修正旧标题；返回 True 表示有更新。"""
+        guid = art.get("guid")
+        if not guid:
+            return False
+        with self._conn() as c:
+            row = c.execute("SELECT title, content_html FROM articles WHERE guid=?",
+                            (guid,)).fetchone()
+            if not row:
+                return False
+            new_title = (art.get("title") or "").strip() or (row["title"] or "")
+            content = art.get("content_html") or ""
+            set_content = bool(content) and not (row["content_html"] or "")
+            set_title = bool(new_title) and new_title != (row["title"] or "")
+            if not (set_content or set_title):
+                return False
+            cur = c.execute(
+                """UPDATE articles
+                   SET title=?,
+                       content_html=CASE WHEN content_html IS NULL OR content_html='' THEN ? ELSE content_html END
+                   WHERE guid=?""",
+                (new_title, content if set_content else "", guid),
             )
             return cur.rowcount > 0
 

@@ -11,33 +11,64 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 from . import cdp
+from .textutil import clean_title
 from .adb import Adb
 from .vision import Vision, _clip
 
 CST = timezone(timedelta(hours=8))
 
 JS_EXTRACT = r"""(() => {
-  const txt = s => { const e = document.querySelector(s); return e ? (e.innerText || e.textContent || '').trim() : '' };
+  const q = s => document.querySelector(s);
+  const txt = s => { const e = q(s); return e ? (e.innerText || e.textContent || '').trim() : '' };
   const meta = p => { const m = document.querySelector('meta[property="' + p + '"]'); return m ? (m.content || '').trim() : '' };
   const p = new URLSearchParams(location.search);
-  const title = txt('#activity-name') || txt('h1.rich_media_title') || txt('.rich_media_title')
-                || meta('og:title') || meta('twitter:title')
-                || (document.title && document.title.indexOf('http') !== 0 ? document.title : '');
+  const aEl = q('#activity-name'), hEl = q('h1.rich_media_title'), rEl = q('.rich_media_title');
+  const titleEl = aEl || hEl || rEl;
+  const titleSource = aEl ? 'activity' : hEl ? 'h1' : rEl ? 'rmt' : 'meta';
+  let title = titleEl ? (titleEl.innerText || titleEl.textContent || '').trim()
+              : (meta('og:title') || meta('twitter:title')
+                 || (document.title && document.title.indexOf('http') !== 0 ? document.title : ''));
+
+  const contentEl = q('#js_content') || q('.rich_media_content');
+  let contentText = '';
+  let contentHtml = '';
+  if (contentEl) {
+    contentText = (contentEl.innerText || contentEl.textContent || '').trim();
+    const clone = contentEl.cloneNode(true);
+    clone.querySelectorAll('script,style,iframe,noscript').forEach(e => e.remove());
+    clone.querySelectorAll('img').forEach(im => {
+      let u = im.getAttribute('data-src') || im.getAttribute('data-original') || im.getAttribute('src') || '';
+      if (u) { try { u = new URL(u, location.href).href; } catch (e) {} im.setAttribute('src', u); }
+    });
+    clone.querySelectorAll('a[href]').forEach(el => {
+      try { el.setAttribute('href', new URL(el.getAttribute('href'), location.href).href); } catch (e) {}
+    });
+    contentHtml = clone.innerHTML.trim();
+  }
+
+  // 图文消息没有正式标题：og:title 往往就是整段正文（还带字面量 \n）。
+  // 此时标题留空，交给 Python 从 contentText 生成短标题；正文不要被当成标题塞进 RSS。
+  const titleLooksLikeContent = !titleEl && (
+    title.length > 100 || /[\r\n]/.test(title) ||
+    (contentText && title && contentText.slice(0, 60) === title.slice(0, 60))
+  );
+  if (titleLooksLikeContent) title = '';
+
   // .rich_media_meta_text 同时容纳作者和时间，先按日期样式挑，别把作者名当成时间
   const dateish = t => /(\d{4}\s*年|\d{1,2}\s*月\s*\d{1,2}\s*日|\d{4}-\d{1,2}-\d{1,2}|今天|昨天|前天|星期|周[一二三四五六日])/.test(t || '');
-  const metaTexts = Array.from(document.querySelectorAll('.rich_media_meta_text, #publish_time, .rich_media_meta_nickname'))
+  const metaTexts = Array.from(document.querySelectorAll('.rich_media_meta_text, #publish_time'))
                         .map(e => (e.innerText || e.textContent || '').trim()).filter(Boolean);
   const ptime = txt('#publish_time') || meta('article:published_time')
                 || metaTexts.find(dateish) || '';
-  const authorText = txt('#js_author_name')
-                || (metaTexts.find(t => t && !dateish(t)) || '');
+  const authorText = txt('#js_author_name') || (metaTexts.find(t => t && !dateish(t)) || '');
   return {
-    title, publish_text: ptime,
+    title, title_source: titleSource, publish_text: ptime,
     account: txt('#js_name') || txt('.profile_nickname'),
     author: authorText,
     biz: p.get('__biz'), mid: p.get('mid'), idx: p.get('idx'),
     href: location.href,
     ct: (typeof ct !== 'undefined' ? String(ct) : ''),
+    content_html: contentHtml, content_text: contentText,
     chars: (document.body ? document.body.innerText.length : 0),
     scroll_h: (document.body ? document.body.scrollHeight : 0),
     view_h: window.innerHeight
@@ -151,8 +182,8 @@ def extract(ws_url: str, slug: str = "", wait_title: float = 8.0) -> dict:
     deadline = time.time() + wait_title
     while time.time() < deadline:
         raw = cdp.evaluate(ws_url, JS_EXTRACT) or {}
-        # 标题和发布时间是异步渲染的，两个都到齐才算加载完
-        if raw.get("title") and (raw.get("publish_text") or raw.get("ct")):
+        # 标题（或图文消息的正文）和发布时间都到齐才算加载完
+        if (raw.get("title") or raw.get("content_text")) and (raw.get("publish_text") or raw.get("ct")):
             break
         time.sleep(0.7)
     data = {
@@ -165,9 +196,13 @@ def extract(ws_url: str, slug: str = "", wait_title: float = 8.0) -> dict:
         "idx": int(raw["idx"]) if raw.get("idx") else 0,
         "url": clean_url(raw.get("href") or ""),
         "chars": int(raw.get("chars") or 0),
+        "content_html": raw.get("content_html") or "",
+        "content_text": raw.get("content_text") or "",
     }
     ct = str(raw.get("ct") or "").strip()
     data["publish_ts"] = int(ct) if ct.isdigit() and len(ct) >= 10 else parse_publish(data["publish_text"])
+    data["title"] = clean_title(data["title"], data.get("content_text") or "",
+                                data.get("account") or "", data.get("publish_ts"))
     # guid 必须带 slug：换号失败时同一个 biz 下会撞车，静默丢数据
     data["guid"] = f"{slug}:{data['biz']}:{data['mid']}:{data['idx']}"
     return data

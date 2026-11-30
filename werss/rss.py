@@ -2,11 +2,19 @@
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from .textutil import clean_title
+
 CST = timezone(timedelta(hours=8))
+_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _xml_safe(s: str) -> str:
+    return _CTRL.sub("", s or "")
 
 
 def _rfc822(ts: int | None) -> str:
@@ -28,7 +36,7 @@ def render(account_name: str, articles: list[dict], link: str = "https://mp.weix
     now = datetime.now(CST).strftime("%a, %d %b %Y %H:%M:%S +0800")
     out = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        '<rss version="2.0">',
+        '<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">',
         "<channel>",
         f"<title>{escape(account_name)}</title>",
         f"<link>{escape(link)}</link>",
@@ -40,22 +48,31 @@ def render(account_name: str, articles: list[dict], link: str = "https://mp.weix
     for a in articles[:max_items]:
         guid = a.get("guid", "")
         url = a.get("url", "")
+        raw_title = a.get("title") or ""
+        title = clean_title(raw_title, a.get("content_text") or "", account_name,
+                            a.get("publish_ts"))
         if base_url and guid:
             # 便于在阅读器里跳回本机留档，可留空
             pass
         out += [
             "<item>",
-            f"<title>{escape(a.get('title') or '')}</title>",
+            f"<title>{escape(_xml_safe(title))}</title>",
             f"<link>{escape(url)}</link>",
             f'<guid isPermaLink="false">{escape(guid)}</guid>',
             f"<pubDate>{_rfc822(a.get('publish_ts'))}</pubDate>",
         ]
         if a.get("author"):
             out.append(f"<author>{escape(a['author'])}</author>")
-        out += [
-            f"<description>{escape(a.get('publish_text') or '')}</description>",
-            "</item>",
-        ]
+        out.append(f"<description>{escape(a.get('publish_text') or '')}</description>")
+        content = _xml_safe(a.get("content_html") or "")
+        if not content and ("\n" in raw_title or "\\n" in raw_title or len(raw_title) > 100):
+            # 旧库还没回填正文：标题本身就是被误存的正文，至少把这段放进 content
+            body = raw_title.replace("\\n", "\n")
+            content = "<p>" + escape(body).replace("\n", "<br/>") + "</p>"
+        if content:
+            content = content.replace("]]>", "]]]]><![CDATA[>")
+            out.append(f"<content:encoded><![CDATA[{content}]]></content:encoded>")
+        out.append("</item>")
     out += ["</channel>", "</rss>", ""]
     return "\n".join(out)
 

@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 from werss import discover, profiles
 from werss.article import JS_EXTRACT, clean_url, parse_publish
+from werss.textutil import clean_title
 
 from . import cdp_local
 
@@ -48,53 +49,6 @@ def _recent_title(recent: list[tuple[int, str]], title: str) -> bool:
         if t == full or t in full or full in t:
             return True
     return False
-
-
-def load_known_titles(store, slug: str, limit: int = 400) -> dict[str, tuple[int, int, bool]]:
-    """库里该号已入库文章：归一化标题 -> (mid, idx)。
-
-    标题用来在列表页直接跳过旧文；跳过时不点开、拿不到 mid，
-    所以 mid/idx 必须从库里反查，否则水位线推不动。
-    """
-    try:
-        rows = store.articles(slug, limit=limit)
-    except Exception:
-        return {}
-    out: dict[str, tuple[int, int, bool]] = {}
-    for r in rows:
-        k = _tkey(r.get("title") or "")
-        if len(k) >= 6:
-            try:
-                # 第三个值表示"库里这条有没有发布时间"：没有的不能跳过，
-                # 得点开一次把时间补回来（早期版本存过缺时间的行）
-                out[k] = (int(r.get("mid") or 0), int(r.get("idx") or 0),
-                          bool(r.get("publish_ts")))
-            except (TypeError, ValueError):
-                continue
-    return out
-
-
-def match_known(card_title: str, known: dict[str, tuple[int, int, bool]]):
-    """列表页标题命中库里文章时返回它的 (mid, idx)，否则 None。
-
-    列表里的标题常被折行截断，所以除了完全相等，还允许「库里的标题以它开头」；
-    但要求至少 14 个字，避免『今日最佳：』这种系列名把新文章误判成旧文。
-    认不出的一律返回 None（照旧点开）——漏一篇的代价远大于多点一次。
-    """
-    t = _tkey(card_title)
-    if len(t) < 6 or not known:
-        return None
-    hit = known.get(t)
-    if hit is None and len(t) >= 14:
-        for k, v in known.items():
-            if k.startswith(t):
-                hit = v
-                break
-    if hit is None:
-        return None
-    if not hit[2]:      # 库里这条缺发布时间：点开补一次
-        return None
-    return (hit[0], hit[1])
 
 
 def page_urls(dev) -> set:
@@ -155,9 +109,13 @@ def extract(dev, page, slug: str) -> dict:
         "chars": int(raw.get("chars") or 0),
         "scroll_h": int(raw.get("scroll_h") or 0),
         "view_h": int(raw.get("view_h") or 0),
+        "content_html": raw.get("content_html") or "",
+        "content_text": raw.get("content_text") or "",
     }
     ct = str(raw.get("ct") or "").strip()
     data["publish_ts"] = int(ct) if ct.isdigit() and len(ct) >= 10 else parse_publish(data["publish_text"])
+    data["title"] = clean_title(data["title"], data.get("content_text") or "",
+                                data.get("account") or "", data.get("publish_ts"))
     data["guid"] = f"{slug}:{data['biz']}:{data['mid']}:{data['idx']}"
     return data
 
@@ -291,16 +249,15 @@ def back_to_profile(dev, timeout: float = 8.0, tries: int = 3, log=None, deadlin
 
 
 def run_account(dev, v, store, name: str, slug: str, log=None,
-                budget_sec: float = 720.0, skip_known: bool = False) -> dict:
-    """抓一个号，返回统计。调用前需保证微信已登录。
+                budget_sec: float = 720.0) -> dict:
+    """按 update(mid) 从新到旧扫描，直到完整前缀/初始化 floor/列表底部。
 
-    log 是逐条进度回调（给 Web 端记录抓取日志用），默认丢弃。
-    skip_known=False 是严格模式：不按标题跳过卡片，所有候选都点开确认 mid/idx，
-    宁可多开几篇旧文，也不让“标题相似/被截断”的新文章漏掉。
+    一次运行不按文章篇数截断；超时、通道异常、身份未确认都会保持 prefix 不变，
+    下一轮从顶部重扫。下滑/导航/取数逻辑沿用现有实现。
     """
     log = log or (lambda m: None)
     discover.set_logger(log)
-    deadline = time.time() + budget_sec      # 单号总时长上限，防止卡死在某一篇上
+    deadline = time.time() + budget_sec
     if not dev.wake():
         return {"error": "设备无法唤醒"}
     log(f"开始抓取「{name}」")
@@ -319,40 +276,95 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
         log(f"  标题栏不是「{name}」，看到的是：{seen}（可能改名了）")
         return {"error": f"当前页面不是 {name}（标题栏：{seen}）"}
 
-    # 水位线是"本轮扫描的起点"，不是"已保存的最大值"：
-    # 本轮内不推进它，只有真正走到边界（或首抓走完当天）才落库。
-    base_mid, base_idx = store.watermark(slug)
-    first_run = (base_mid, base_idx) == (0, 0)
-    today = datetime.now(TZ).date()
-    if first_run:
-        log(f"首次抓取：只收 {today} 发布的文章，不回溯历史；扫完当天为止")
-    known: dict[str, tuple[int, int, bool]] = {}
-    if skip_known:
-        known = load_known_titles(store, slug)   # 库里已有文章：标题 -> (mid, idx)
-        if known:
-            log(f"库里已有 {len(known)} 篇可用来在列表页比对")
+    prefix_mid, init_floor = store.group_state(slug)
+    initializing = init_floor == 0
+    if initializing:
+        log("初始化：只抓最近 3 次更新，再往前不抓")
     else:
-        log("严格模式：不按标题跳过卡片，候选都会点开确认（速度换稳定性）")
-    seen_key: set[tuple[int, int]] = set()   # (mid, idx)：同一轮内避免重复点同一篇
-    # 已经点过的卡片：(屏幕摘要, 纵向位置)。
-    # OCR 标题会抖，但同一张卡在同一屏上的位置稳定；屏幕变了就不再用旧位置，
-    # 这样既不会反复点同一篇，也不会因为标题相似误跳过另一篇。
-    tried_cards: list[tuple[bytes, int]] = []
-    recent_open: list[tuple[int, str]] = []   # (纵向位置, 刚打开文章的归一化标题)，最多 3 条
-    blocked_titles: set[str] = set()          # 确认重复的卡片标题：当前屏不再点，滚动后解除
-    opened = new = 0
-    page_fails = 0          # 连续点开却拿不到文章页的次数
-    pages_ok = 0            # 本轮成功拿到过文章页的次数：用来区分"通道坏了"和"个别页慢"
-    timed_out = False
-    scan_max = None         # 本轮遇到的最大 key（含库里已有的重复文章）
-    completed = False       # 是否真的走到了边界/当天末尾
-    unresolved = False      # 有候选文章未能确认身份时，整轮不得推进水位线
-    miss = 0                # 连续几篇早于 base 水位线
-    old_skips = 0           # 连续几篇标题命中库内、没用点开的旧文
-    last_more = None
+        log(f"上次完整前缀 mid={prefix_mid}，初始化 floor={init_floor}")
 
-    # 不再按篇数截断：从最新更新扫到边界/当天末尾；超时或真正异常才结束本轮。
-    blank = 0               # 连续几轮没识别到卡片（多半是整屏大图封面）
+    seen_key: set[tuple[int, int]] = set()
+    tried_cards: list[tuple[bytes, int]] = []
+    recent_open: list[tuple[int, str]] = []
+    blocked_titles: set[str] = set()
+    opened = new = 0
+    page_fails = 0
+    pages_ok = 0
+    timed_out = False
+    unresolved = False
+    scan_max = None
+    cur_mid = None
+    cur_idxs: set[int] = set()
+    cur_unresolved = False
+    pre_unresolved = False
+    first_mid_run = None
+    groups_done = 0
+    completed = False
+    bottom = False
+    last_more = None
+    blank = 0
+
+    def _process(data: dict) -> None:
+        nonlocal new, scan_max
+        data["slug"] = slug
+        inserted = store.save(data)
+        key = (data["mid"], data["idx"])
+        scan_max = key if scan_max is None else max(scan_max, key)
+        if inserted:
+            new += 1
+            t0 = time.time()
+            read_article(v, dev, page, deadline=deadline, stats=data)
+            log(f"  阅读 {time.time() - t0:.0f}s")
+        else:
+            log("  库里已有，跳过阅读")
+            changed = False
+            enrich = getattr(store, "enrich", None)
+            if enrich is not None and enrich(data):
+                changed = True
+            heal = getattr(store, "refresh_meta", None)
+            if heal is not None and heal(data):
+                changed = True
+            if changed:
+                log("  补全了正文/标题/发布时间")
+        cur_idxs.add(data["idx"])
+
+    def _finish_group(complete: bool) -> bool:
+        """结束当前组；返回 True 表示本轮扫描应停止。"""
+        nonlocal prefix_mid, init_floor, groups_done, completed, first_mid_run
+        if cur_mid is None:
+            return True
+        if not complete:
+            log(f"  组 mid={cur_mid} 不完整（有文章未确认），prefix/floor 不变")
+            completed = False
+            return True
+        if initializing:
+            groups_done += 1
+            log(f"  第 {groups_done} 组 mid={cur_mid} 完整（{len(cur_idxs)} 篇）")
+            if groups_done >= 3:
+                init_floor = cur_mid
+                prefix_mid = first_mid_run or cur_mid
+                store.set_group_state(slug, prefix_mid, init_floor)
+                log(f"  初始化完成：prefix={prefix_mid} floor={init_floor}")
+                completed = True
+                return True
+            return False
+        if init_floor and cur_mid < init_floor:
+            log(f"  组 mid={cur_mid} 早于 init floor={init_floor}，停止")
+            if first_mid_run and first_mid_run > prefix_mid:
+                prefix_mid = first_mid_run
+                store.set_group_state(slug, prefix_mid, init_floor)
+            completed = True
+            return True
+        if prefix_mid and cur_mid <= prefix_mid:
+            if first_mid_run and first_mid_run > prefix_mid:
+                prefix_mid = first_mid_run
+                store.set_group_state(slug, prefix_mid, init_floor)
+            log(f"  到达完整前缀 mid={cur_mid}，停止")
+            completed = True
+            return True
+        log(f"  组 mid={cur_mid} 完整，继续更旧")
+        return False
+
     while not completed:
         if time.time() >= deadline:
             log(f"  到单次时长上限（{budget_sec / 60:.0f} 分钟），先收工")
@@ -360,76 +372,37 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             break
         items = v.read()
 
-        # 一次群发超过 3 篇时，列表只显示前 3 篇 + 「余下 N 篇」，必须点开才看得到其余
         more = next((it for it in items
                      if it.text.strip().startswith("余下") and len(it.text.strip()) <= 8), None)
         if more is not None and (more.text, more.cy) != last_more:
             last_more = (more.text, more.cy)
             log(f"展开「{more.text.strip()}」")
-            blocked_titles.clear()          # 展开后是新内容，解除当前屏的重复屏蔽
+            blocked_titles.clear()
             v.tap_item(more)
             time.sleep(1.4)
             continue
 
-        # 同一篇文章的标题折行后，OCR 会多出一段"碎片"卡片，用包含关系排掉
-        # 展开后的"余下 N 篇"是紧凑行，标题可能只 OCR 出一两个字，所以长度只做下限 1；
-        # 但左侧的大头像（公众号名字的第一个字）也会被认成卡片，用 x 位置排掉
         screen_sig = getattr(v, "last_hash", lambda: b"")()
         cards = [c for c in profiles.parse(items, w, h)
                  if c.title.strip() and c.x < w * 0.98
                  and not (len(c.title.strip()) <= 2 and c.x < w * 0.5)
                  and not _pos_tried(tried_cards, screen_sig, c.y)
                  and _tkey(c.title) not in blocked_titles]
-        # 标题能对上库里已有文章的直接跳过：反复点开旧文再立刻退出，既不像人也很慢
-        skipped, fresh_cards = [], []
-        for c in cards:
-            hit = match_known(c.title, known) if skip_known else None
-            if hit is None:
-                fresh_cards.append(c)
-            else:
-                skipped.append(c)
-                # 跳过也能拿到 mid/idx（从库里反查），本轮 scan_max 才不会漏
-                scan_max = hit if scan_max is None else max(scan_max, hit)
-        if skipped:
-            old_skips += len(skipped)
-            log(f"  「{skipped[0].title[:16]}」等 {len(skipped)} 篇已入库，不点开")
-            if old_skips >= 6:
-                log(f"  连续 {old_skips} 篇都是已经收录的，视为扫描完成")
-                completed = True
-                break
-        # 疑似重复（最近打开文章的标题片段）放后面；只有没有正常候选时才点它。
-        # 这样不会因为 OCR 标题抖动反复卡在同一张卡，也不会直接跳过相似标题的新文。
         normal_cards, suspect_cards = [], []
-        for c in fresh_cards:
+        for c in cards:
             (suspect_cards if _recent_title(recent_open, c.title) else normal_cards).append(c)
         cands = normal_cards or suspect_cards
 
         if not cands:
             last_more = None
-            if skipped:
-                # 本屏有卡片、只是都已入库：正常下滑即可。不能按“空屏”翻大半屏，
-                # 否则 OCR 只认出部分卡片时可能一把跳过还没收录的新文章。
-                blank = 0
-                before_hash = screen_sig
-                blocked_titles.clear()      # 向下滚动后是新内容，解除当前屏的重复屏蔽
-                v.scroll_list(h)
-                after_hash = getattr(v, "screen_hash", lambda: b"")()
-                if before_hash and after_hash and before_hash == after_hash:
-                    log("  列表已经到底，按本轮扫描完成处理")
-                    completed = True
-                    break
-                continue
             blank += 1
             before_hash = screen_sig
-            # 严格模式：认不出卡片也只用小步翻（10~28%），多给 OCR 几次机会。
-            # 不做 70~80% 大跳，否则整屏封面后面的一篇新文可能被一次跳过。
-            blocked_titles.clear()
             v.scroll_list(h)
             time.sleep(0.5)
             after_hash = getattr(v, "screen_hash", lambda: b"")()
             if before_hash and after_hash and before_hash == after_hash:
-                log("  列表已经到底，按本轮扫描完成处理")
-                completed = True
+                log("  列表已经到底")
+                bottom = True
                 break
             continue
         blank = 0
@@ -445,13 +418,15 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
         if not page:
             unresolved = True
             page_fails += 1
+            if cur_mid is not None:
+                cur_unresolved = True
+            else:
+                pre_unresolved = True
             log("  文章页没加载出来，返回列表")
             if not back_to_profile(dev, log=log, deadline=deadline):
                 log("回不到公众号主页，结束本次（本轮不推进水位线）")
                 break
             if page_fails >= 3 and pages_ok == 0:
-                # 一张都打不开：不是个别文章慢，是 WebView 调试通道本身不可用。
-                # 继续点下去只是每分钟重复一次超时，直接报错走失败退避。
                 msg = ("连续 3 次点开都拿不到文章页，WebView 调试通道不可用"
                        "（先在微信打开 debugxweb.qq.com/?inspector=true）")
                 log(f"  {msg}，结束本次（不推进水位线）")
@@ -462,8 +437,6 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
         pages_ok += 1
         page_fails = 0
 
-        # 页面没加载完时 CDP 只会回半截数据（标题先出、时间和正文后出），
-        # 所以要一直轮询到「标题 + 时间 + mid」都齐；最多等 6 秒。
         data = None
         wait_until = time.time() + 6.0
         while True:
@@ -478,150 +451,88 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             time.sleep(random.uniform(0.7, 1.0))
         if not valid(data, name):
             unresolved = True
-            missing = []
-            if not data:
-                missing.append("整页无数据")
+            if cur_mid is not None:
+                cur_unresolved = True
             else:
-                if not data.get("publish_ts") and not (data.get("publish_text") or "").strip():
-                    missing.append("时间")
-                if not (data.get("title") or "").strip():
-                    missing.append("标题")
-                if not data.get("biz") or not data.get("mid"):
-                    missing.append("biz/mid")
-            log(f"  取不到有效信息（缺：{'、'.join(missing) or '账号不符'}），跳过这篇")
+                pre_unresolved = True
+            log("  取不到有效信息，跳过这篇")
             if not back_to_profile(dev, log=log, deadline=deadline):
                 log("回不到公众号主页，结束本次（本轮不推进水位线）")
                 break
             continue
 
+        opened += 1
         _rt = _tkey(data.get("title") or "")
         if _rt:
             recent_open.append((card.y, _rt))
             del recent_open[:-3]
 
+        # 组切换：mid 变化说明上一组结束
+        if cur_mid is None:
+            cur_mid = data["mid"]
+            cur_idxs = set()
+            cur_unresolved = pre_unresolved
+            if first_mid_run is None:
+                first_mid_run = cur_mid
+            log(f"  开始组 mid={cur_mid}")
+        elif data["mid"] != cur_mid:
+            if _finish_group(not cur_unresolved):
+                if not back_to_profile(dev, log=log, deadline=deadline):
+                    log("回不到公众号主页，结束本次（本轮不推进水位线）")
+                break
+            cur_mid = data["mid"]
+            cur_idxs = set()
+            cur_unresolved = False
+            log(f"  开始组 mid={cur_mid}")
+
         key = (data["mid"], data["idx"])
         if key in seen_key:
-            # 同一篇被重复点开：当前屏先屏蔽这张卡的标题，下一轮看别的候选；
-            # 向下滚动/展开时会解除屏蔽，所以不会把下一屏的同名新文一起屏蔽。
+            cur_idxs.add(data["idx"])
             log(f"  同一篇（mid={data['mid']}.{data['idx']}），跳过")
-            blocked_titles.add(_tkey(card.title))
             if not back_to_profile(dev, log=log, deadline=deadline):
                 log("回不到公众号主页，结束本次（本轮不推进水位线）")
                 break
             continue
         seen_key.add(key)
-
-        if first_run:
-            # 首抓只认今天；日期取不到时不能当今天，跳过并等下一轮
-            d = pub_date(data.get("publish_ts"))
-            if d is None:
-                unresolved = True
-                log("  首抓 · 日期未知，跳过这篇（本轮不落水位线）")
-                if not back_to_profile(dev, log=log, deadline=deadline):
-                    break
-                continue
-            if d != today:
-                if not back_to_profile(dev, log=log, deadline=deadline):
-                    break
-                miss += 1
-                if new > 0 and miss >= 2:
-                    log(f"  首抓 · 连续 {miss} 篇都不是今天（{data['publish_text'] or '-'}），停止")
-                    completed = True
-                    break
-                if new == 0 and miss >= 6:
-                    # 顶部可能有多篇置顶旧文；本轮还没收到今天的文章，不能 2 篇就停
-                    log(f"  首抓 · 连续 {miss} 篇都不是今天且没有新增，按扫描完成处理")
-                    completed = True
-                    break
-                log(f"  首抓 · {data['publish_text'] or '-'} 不是今天，继续确认是否为置顶旧文")
-                continue
-            opened += 1
-            miss = 0
-            fresh = True
-        else:
-            opened += 1
-        if not first_run and data["mid"] < base_mid:
-            # 边界：先别急着停。可能是置顶旧文/误判，也可能上一组还有没展开的兄弟篇
-            if not back_to_profile(dev, log=log, deadline=deadline):
-                log("回不到公众号主页，结束本次（本轮不推进水位线）")
-                break
-            miss += 1
-            if new > 0 and miss >= 2:
-                log(f"  已过水位线，连续 {miss} 篇都更早（{data['publish_text'] or '-'}），停止")
-                completed = True
-                break
-            if new == 0 and miss >= 6:
-                # 本轮一篇新的都没看到：可能顶部有多个置顶旧文，不能只凭 2 篇就收工。
-                # 放到 6 篇仍未遇到新文，才按边界完成（再翻大概率全是旧文）。
-                log(f"  连续 {miss} 篇都更早且本轮没有新增（{data['publish_text'] or '-'}），按扫描完成处理")
-                completed = True
-                break
-            log(f"  早于水位线（{data['publish_text'] or '-'}），继续确认（本轮新增 {new} 篇）")
-            scroll_back(dev, w, h)
-            continue
-        elif not first_run:
-            miss = 0
-            fresh = data["mid"] > base_mid or (data["mid"] == base_mid and data["idx"] > base_idx)
-
-        tag = "新增" if fresh else "已收录"
-        log(f"  {tag} · {data['publish_text'] or '-'} · mid={data['mid']}.{data['idx']}")
-
-        if fresh:
-            data["slug"] = slug
-            inserted = store.save(data)
-            # 本轮先记下最大位置，等真正扫描完成再落库；重复文章也要记
-            scan_max = key if scan_max is None else max(scan_max, key)
-            if inserted:
-                old_skips = 0       # 真的抓到新内容，跳过计数归零
-                new += 1
-                t0 = time.time()
-                read_article(v, dev, page, deadline=deadline, stats=data)
-                log(f"  阅读 {time.time() - t0:.0f}s")
-            else:
-                # 库里已经有这篇：它明确不是新文章，算作"已看过"的证据。
-                # 水位线落后于库里内容时，如果这里重置计数，就会永远扫不到边界。
-                old_skips += 1
-                log("  库里已有，跳过阅读")
-                # 早期版本可能存过没有发布时间的行：这次取到完整数据就顺手补上
-                heal = getattr(store, "refresh_meta", None)
-                if heal is not None and heal(data):
-                    log("  补全了这篇缺失的发布时间")
-        else:
-            # 旧的就不读了，正常人翻到旧文看一眼就退出
-            old_skips += 1
-            log("  跳过阅读")
-            heal = getattr(store, "refresh_meta", None)
-            if heal is not None and heal(data):
-                log("  补全了这篇缺失的发布时间")
-
-        if old_skips >= 6:
-            log(f"  连续 {old_skips} 篇都是已经收录的，视为扫描完成")
-            completed = True
-            break
+        _process(data)
 
         if not back_to_profile(dev, log=log, deadline=deadline):
             log("回不到公众号主页，结束本次（本轮不推进水位线）")
             break
 
-    if completed and unresolved:
-        log("  本轮有文章未能确认身份，取消完成状态，水位线保持不变")
-        completed = False
-    # 只有真正走到边界/当天末尾才算完成；中断、超时、返回失败都不动水位线
+    # 列表到底：最后一组也要结算
+    if bottom and not completed:
+        if cur_mid is not None and not cur_unresolved:
+            if initializing:
+                init_floor = cur_mid
+                prefix_mid = first_mid_run or cur_mid
+                log(f"  列表到底：初始化 prefix={prefix_mid} floor={init_floor}")
+            else:
+                if first_mid_run and first_mid_run > prefix_mid:
+                    prefix_mid = first_mid_run
+                log(f"  列表到底：prefix={prefix_mid}")
+            store.set_group_state(slug, prefix_mid, init_floor)
+            completed = True
+        elif cur_mid is None and not pre_unresolved:
+            log("  列表到底：没有解析到任何文章")
+            completed = True
+        else:
+            log("  列表到底但最后一组（或首屏）不完整，prefix/floor 不变")
+            completed = False
+
+    if completed and scan_max is not None:
+        store.set_watermark(slug, *scan_max)
+
     hit_limit = int(not completed)
     if completed:
-        if scan_max is not None:
-            final_wm = max((base_mid, base_idx), scan_max)
-            store.set_watermark(slug, *final_wm)
-            log(f"扫描完成，水位线设为 mid={final_wm[0]}.{final_wm[1]}")
-        elif first_run:
-            log("首抓完成：今天没有新文章，水位线保持为空，下次继续只看当天")
+        log(f"扫描完成：prefix={prefix_mid} floor={init_floor}")
     else:
-        log("本轮未完成扫描，水位线保持不变，稍后补跑")
+        log("本轮未完成扫描，prefix/floor 保持不变，稍后重试")
     log(f"结束：打开 {opened} 篇，新增 {new} 篇" + ("（超时收工）" if timed_out else ""))
     return {"new": new, "opened": opened, "hit_limit": hit_limit,
             "timeout": int(timed_out), "completed": int(completed),
+            "prefix_mid": prefix_mid, "init_floor_mid": init_floor,
             "page_fails": page_fails, "pages_ok": pages_ok}
-
 
 def latest(dev, v, name: str, count: int = 3, log=None, budget_sec: float = 600.0) -> list[dict]:
     log = log or (lambda m: None)

@@ -312,8 +312,7 @@ def worker_loop():
                 st.ensure_account(acc["slug"], acc["name"])
                 res = engine.run_account(dev, v, st, acc["name"], acc["slug"],
                                          log=job.add,
-                                         budget_sec=float(cfg.get("run_timeout_min", 12)) * 60,
-                                         skip_known=bool(cfg.get("skip_known_titles", False)))
+                                         budget_sec=float(cfg.get("run_timeout_min", 12)) * 60)
                 job.result = res
                 _track_channel(acc, res)
                 if res.get("error"):
