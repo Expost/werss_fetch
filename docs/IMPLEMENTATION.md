@@ -740,8 +740,8 @@ old_skips = 0; miss = 0; blank = 0
 page_fails = 0; pages_ok = 0   # 连续拿不到页面 / 本轮拿到过页面：用于通道熔断
 
 # 前置：导航到公众号主页 -> 检测截图指纹滚到顶 -> 校验标题栏确实是这个号
-for _ in range(max_n * 4 + 8):                 # 预算比 3 倍宽，积压时要多开几篇
-    if new >= max_n or completed: break
+while not completed:                           # 一次扫到边界/当天末尾；只有超时/异常才结束
+    if time.time() >= deadline: timed_out = True; break
     if time.time() >= deadline: timed_out = True; break
 
     items = v.read()
@@ -1178,12 +1178,11 @@ git push origin main
 | rec 输入高 | 48 | 模型固定 |
 | rec 最大宽 | 320 | 超长文本会被压缩 |
 | OCR 线程 | 4 | arm64 手机上最优 |
-| 每次抓取上限 | 手机端 3 篇（服务器版默认 15） | `max_per_run`；抓满且未到边界 → 20~50 分钟补跑（有新增或通道正常） |
 | 首抓上限 | 6 篇 | 一天多次群发也够 |
 | 单号时长上限 | 12 分钟 | `run_timeout_min` |
 | 调度抖动 | ±12 分钟 | `jitter_min` |
 | 跳过概率 | 14% | `skip_day_prob` |
-| 补跑延迟 | 20~50 分钟 | hit_limit 且有新增，或通道正常但未扫完 |
+| 补跑 | 不再按篇数 | 一次扫到边界/当天末尾；只有超时/异常才重试 |
 | 无进展退避 | 30 分钟，3 次后顺延 | 只有 `page_fails>0 且 pages_ok==0`（一张文章页都打不开），或任务抛错 |
 | 按标题跳过 | `false`（严格模式） | `skip_known_titles`；true 才启用旧的标题匹配跳过，更快但可能漏 |
 | 自动发布 | `true` | `publish_enabled`；每次写完 feed 同步到 `~/wxrss` 并 push |

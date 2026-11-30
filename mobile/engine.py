@@ -290,7 +290,7 @@ def back_to_profile(dev, timeout: float = 8.0, tries: int = 3, log=None, deadlin
     return False
 
 
-def run_account(dev, v, store, name: str, slug: str, max_n: int = 3, log=None,
+def run_account(dev, v, store, name: str, slug: str, log=None,
                 budget_sec: float = 720.0, skip_known: bool = False) -> dict:
     """抓一个号，返回统计。调用前需保证微信已登录。
 
@@ -325,8 +325,7 @@ def run_account(dev, v, store, name: str, slug: str, max_n: int = 3, log=None,
     first_run = (base_mid, base_idx) == (0, 0)
     today = datetime.now(TZ).date()
     if first_run:
-        max_n = max(max_n, 6)   # 首抓一天可能好几波发布，一次多收几篇
-        log(f"首次抓取：只收 {today} 发布的文章，不回溯历史（本次最多 {max_n} 篇）")
+        log(f"首次抓取：只收 {today} 发布的文章，不回溯历史；扫完当天为止")
     known: dict[str, tuple[int, int, bool]] = {}
     if skip_known:
         known = load_known_titles(store, slug)   # 库里已有文章：标题 -> (mid, idx)
@@ -352,12 +351,9 @@ def run_account(dev, v, store, name: str, slug: str, max_n: int = 3, log=None,
     old_skips = 0           # 连续几篇标题命中库内、没用点开的旧文
     last_more = None
 
-    # 每抓一篇平均要两轮：一轮点开、一轮因为卡片都点过了而下滑，所以预算放宽；
-    # 积压时还要额外打开边界处的旧文确认，所以给到 4 倍左右
+    # 不再按篇数截断：从最新更新扫到边界/当天末尾；超时或真正异常才结束本轮。
     blank = 0               # 连续几轮没识别到卡片（多半是整屏大图封面）
-    for _ in range(max_n * 4 + 8):
-        if new >= max_n or completed:
-            break
+    while not completed:
         if time.time() >= deadline:
             log(f"  到单次时长上限（{budget_sec / 60:.0f} 分钟），先收工")
             timed_out = True
@@ -607,13 +603,6 @@ def run_account(dev, v, store, name: str, slug: str, max_n: int = 3, log=None,
             log("回不到公众号主页，结束本次（本轮不推进水位线）")
             break
 
-    if not completed and not timed_out and new < max_n:
-        log("  遍历预算用尽，本轮未扫描完")
-        if new == 0 and opened >= 6 and not unresolved:
-            # 一路扫下来一篇新的都没有：列表按时间倒序，说明确实没有更新的了。
-            # 再按"未扫完"排补跑就会陷入每半小时重跑一轮的死循环。
-            log(f"  已扫过 {opened} 篇都没有新文章，按扫描完成处理")
-            completed = True
     if completed and unresolved:
         log("  本轮有文章未能确认身份，取消完成状态，水位线保持不变")
         completed = False

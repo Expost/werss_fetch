@@ -78,7 +78,7 @@ def load_cfg() -> dict:
     if CONFIG.exists():
         return json.loads(CONFIG.read_text(encoding="utf-8"))
     return {"accounts": [], "jitter_min": 12, "skip_day_prob": 0.14,
-            "max_per_run": 3, "run_timeout_min": 12}
+            "run_timeout_min": 12}
 
 
 def save_cfg(cfg: dict) -> None:
@@ -311,7 +311,7 @@ def worker_loop():
                 slug = acc["slug"]
                 st.ensure_account(acc["slug"], acc["name"])
                 res = engine.run_account(dev, v, st, acc["name"], acc["slug"],
-                                         cfg.get("max_per_run", 3), log=job.add,
+                                         log=job.add,
                                          budget_sec=float(cfg.get("run_timeout_min", 12)) * 60,
                                          skip_known=bool(cfg.get("skip_known_titles", False)))
                 job.result = res

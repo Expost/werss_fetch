@@ -3,7 +3,7 @@
 用法（在 Termux 里，以 root 运行）：
     su -c "python -m mobile.cli doctor"
     su -c "python -m mobile.cli test 果壳 --count 3"
-    su -c "python -m mobile.cli run 果壳 --slug guoke --max 2"
+    su -c "python -m mobile.cli run 果壳 --slug guoke"
 """
 from __future__ import annotations
 
@@ -60,7 +60,7 @@ def cmd_run(args):
     dev, v = boot()
     st = store.Store(str(HOME / "werss.db"))
     st.ensure_account(args.slug, args.name)
-    res = engine.run_account(dev, v, st, args.name, args.slug, args.max)
+    res = engine.run_account(dev, v, st, args.name, args.slug)
     print("result:", res)
     arts = st.articles(args.slug, limit=50)
     out = HOME / "feed" / args.slug / "rss.xml"
@@ -82,7 +82,6 @@ def main(argv=None):
     p = sub.add_parser("run")
     p.add_argument("name")
     p.add_argument("--slug", required=True)
-    p.add_argument("--max", type=int, default=3)
     p.set_defaults(func=cmd_run)
     args = ap.parse_args(argv)
     return args.func(args) or 0

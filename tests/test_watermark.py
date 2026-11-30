@@ -102,7 +102,7 @@ def make_data(arts, when=None):
     return out
 
 
-def run_once(store, arts, max_n=3, back=None, page_ok=True, skip_known=False):
+def run_once(store, arts, back=None, page_ok=True, skip_known=False):
     cards = [Card(t, 400, 300 + 100 * i, 300 + 100 * i, 340 + 100 * i)
              for i, (t, _, _) in enumerate(arts)]
     data = make_data(arts)
@@ -119,23 +119,22 @@ def run_once(store, arts, max_n=3, back=None, page_ok=True, skip_known=False):
          patch.object(engine, "back_to_profile", side_effect=back), \
          patch.object(engine, "scroll_back"), \
          patch.object(engine.profiles, "parse", side_effect=lambda items, w, h: list(cards)):
-        return engine.run_account(dev, v, store, "测试", "s", max_n=max_n,
+        return engine.run_account(dev, v, store, "测试", "s",
                                   skip_known=skip_known)
 
 
 class WatermarkTests(unittest.TestCase):
     def test_multi_group_backlog_is_not_lost(self):
-        # 同一天多次群发：10/9/8/7 为新，5 是旧水位线，3/4 更早用于触发边界
+        # 一次跑完：10/9/8/7 全收，5 是旧水位线，3/4 更早用于触发边界
         arts = [("文章10", 10, 1), ("文章9", 9, 1), ("文章8", 8, 1),
                 ("文章7", 7, 1), ("文章5", 5, 1), ("文章4", 4, 1), ("文章3", 3, 1)]
         st = FakeStore((5, 1))
-        r1 = run_once(st, arts, max_n=3)
-        self.assertEqual(r1["new"], 3)
-        self.assertEqual(st.wm, (5, 1))          # 未完成扫描不落水位线
-        r2 = run_once(st, arts, max_n=3)
-        self.assertEqual(r2["new"], 1)           # 只新增 7
+        r = run_once(st, arts)
+        self.assertEqual(r["new"], 4)
+        self.assertEqual(r["completed"], 1)
         self.assertEqual(st.wm, (10, 1))         # 完成后落到最新
-        self.assertEqual(sorted(st.saved), ["s:biz:10:1", "s:biz:7:1", "s:biz:8:1", "s:biz:9:1"])
+        self.assertEqual(sorted(st.saved),
+                         ["s:biz:10:1", "s:biz:7:1", "s:biz:8:1", "s:biz:9:1"])
 
     def test_first_run_without_today_does_nothing(self):
         yesterday = datetime.now(TZ) - timedelta(days=1)
@@ -144,7 +143,7 @@ class WatermarkTests(unittest.TestCase):
         cards_data = make_data(arts, yesterday)
         # reuse run_once but override timestamps by temporarily patching helper
         with patch.object(engine, "pub_date", return_value=yesterday.date()):
-            r = run_once(st, arts, max_n=6)
+            r = run_once(st, arts)
         self.assertEqual(r["new"], 0)
         self.assertEqual(st.wm, (0, 0))
         self.assertEqual(st.saved, {})
@@ -161,10 +160,10 @@ class WatermarkTests(unittest.TestCase):
             return calls["n"] != 1      # 第一篇保存后返回失败
 
 
-        r1 = run_once(st, arts, max_n=6, back=back_first)
+        r1 = run_once(st, arts, back=back_first)
         self.assertEqual(r1["new"], 1)
         self.assertEqual(st.wm, (0, 0))
-        r2 = run_once(st, arts, max_n=6)
+        r2 = run_once(st, arts)
         self.assertGreaterEqual(r2["new"], 3)
         self.assertEqual(st.wm, (10, 1))
         self.assertIn("s:biz:7:1", st.saved)
@@ -181,7 +180,7 @@ class WatermarkTests(unittest.TestCase):
              patch.object(engine, "wait_article_page", return_value={"url": "x"}), \
              patch.object(engine, "extract", return_value=bad), \
              patch.object(engine, "back_to_profile", return_value=True):
-            r = engine.run_account(dev, v, st, "测试", "s", max_n=3)
+            r = engine.run_account(dev, v, st, "测试", "s")
         self.assertEqual(r["new"], 0)
         self.assertEqual(st.wm, (5, 1))
 
@@ -192,7 +191,7 @@ class WatermarkTests(unittest.TestCase):
         st = FakeStore((10, 1))
         for d in make_data(arts).values():
             st.saved[d["guid"]] = d
-        r = run_once(st, arts, max_n=3, skip_known=True)
+        r = run_once(st, arts, skip_known=True)
         self.assertEqual(r["new"], 0)
         self.assertEqual(r["opened"], 0)          # 没有点开任何旧文
         self.assertEqual(r["completed"], 1)
@@ -203,7 +202,7 @@ class WatermarkTests(unittest.TestCase):
         # 连续 3 次拿不到页面就返回 error（交给 web 层失败退避），水位线不动。
         arts = [("测试文章标题第%d篇正文" % i, m, 1) for i, m in enumerate((10, 9, 8))]
         st = FakeStore((5, 1))
-        r = run_once(st, arts, max_n=3, page_ok=False)
+        r = run_once(st, arts, page_ok=False)
         self.assertIn("error", r)
         self.assertIn("WebView 调试通道", r["error"])
         self.assertEqual(r["opened"], 0)
@@ -214,7 +213,7 @@ class WatermarkTests(unittest.TestCase):
         # 只要能拿到页面，个别篇取数失败不应被当成"通道不可用"提前结束
         arts = [("文章10", 10, 1), ("文章9", 9, 1), ("文章8", 8, 1)]
         st = FakeStore((5, 1))
-        r = run_once(st, arts, max_n=2)
+        r = run_once(st, arts)
         self.assertNotIn("error", r)
         self.assertGreaterEqual(r["opened"], 1)
 
@@ -224,7 +223,7 @@ class WatermarkTests(unittest.TestCase):
         st = FakeStore((5, 1))
         for d in make_data(arts).values():
             st.saved[d["guid"]] = d
-        r = run_once(st, arts, max_n=3, skip_known=True)
+        r = run_once(st, arts, skip_known=True)
         self.assertEqual(r["opened"], 0)
         self.assertEqual(r["completed"], 1)
         self.assertEqual(st.wm, (10, 1))
@@ -235,7 +234,7 @@ class WatermarkTests(unittest.TestCase):
         st = FakeStore((10, 1))
         for d in make_data(arts).values():
             st.saved[d["guid"]] = d
-        r = run_once(st, arts, max_n=3)
+        r = run_once(st, arts)
         self.assertEqual(r["new"], 0)
         self.assertGreaterEqual(r["opened"], 1)
         self.assertEqual(r["completed"], 1)
@@ -245,7 +244,7 @@ class WatermarkTests(unittest.TestCase):
         # 本轮还没新增时不能只凭 2 篇更早就收工，否则新文章永远抓不到。
         arts = [("置顶旧文甲", 4, 1), ("置顶旧文乙", 3, 1), ("新文章", 10, 1)]
         st = FakeStore((5, 1))
-        r = run_once(st, arts, max_n=3)
+        r = run_once(st, arts)
         self.assertEqual(r["new"], 1)
         self.assertIn("s:biz:10:1", st.saved)
 
@@ -253,7 +252,7 @@ class WatermarkTests(unittest.TestCase):
         # 首抓同样：两篇置顶旧文在前面，今天的新文在后面，必须能走到新文
         arts = [("昨天置顶甲", 4, 1), ("昨天置顶乙", 3, 1), ("今天新文", 10, 1)]
         st = FakeStore((0, 0))
-        r = run_once(st, arts, max_n=6)
+        r = run_once(st, arts)
         self.assertEqual(r["new"], 1)
         self.assertIn("s:biz:10:1", st.saved)
 
@@ -288,7 +287,7 @@ class WatermarkTests(unittest.TestCase):
              _patch.object(engine.profiles, "parse", return_value=[]), \
              _patch.object(engine, "back_to_profile", return_value=True), \
              _patch.object(engine, "scroll_back"):
-            r = engine.run_account(dev, v, st, "测试", "s", max_n=3)
+            r = engine.run_account(dev, v, st, "测试", "s")
         self.assertGreaterEqual(calls["scroll"], 1)
         self.assertEqual(calls["swipe"], 0)
         self.assertEqual(r["completed"], 1)
@@ -302,7 +301,7 @@ class WatermarkTests(unittest.TestCase):
         st = FakeStore((2, 1))
         for d in make_data(arts).values():
             st.saved[d["guid"]] = d
-        r = run_once(st, arts, max_n=3)
+        r = run_once(st, arts)
         self.assertEqual(r["new"], 0)
         self.assertEqual(r["completed"], 1)     # 不能陷入"未扫描完→补跑"的死循环
         self.assertEqual(st.wm, (10, 1))        # 水位线补到库里最新
