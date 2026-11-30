@@ -18,6 +18,7 @@ from werss import ocr_lite, rss, store          # noqa: E402
 
 from mobile import engine, cdp_local            # noqa: E402
 from mobile.device import LocalDevice           # noqa: E402
+from mobile.publish import publish as publish_feed  # noqa: E402
 from mobile.vision_local import LocalVision     # noqa: E402
 
 
@@ -65,6 +66,7 @@ def cmd_run(args):
     out = HOME / "feed" / args.slug / "rss.xml"
     out.parent.mkdir(parents=True, exist_ok=True)
     rss.write_feed(out, args.name, arts, max_items=50)
+    publish_feed(args.name, out, print)
     print("feed:", out, len(arts), "items")
     return 0 if "error" not in res else 2
 

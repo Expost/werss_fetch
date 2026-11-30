@@ -433,12 +433,16 @@ if more and (more.text, more.cy) != last_more:      # 记住上次点的位置�
 cards = [c for c in parse(items, w, h)
          if c.title.strip() and c.x < w * 0.98
          and not (len(c.title.strip()) <= 2 and c.x < w * 0.5)   # 排掉左侧大头像
-         and (c.title, c.y // 100) not in tried_cards]            # 同一位置同一标题才算点过
+         and not _pos_tried(tried_cards, screen_sig, c.y)         # 同屏同位置才算点过
+         and _tkey(c.title) not in blocked_titles]                # 确认重复后当前屏屏蔽
 ```
 
 标题折行后，OCR 会把第二行也当成一张卡，点开发现是同一篇，白跑一趟。
 早期用「标题包含」排掉碎片，但那会把**标题相似的另一篇文章**误判成已点过而漏抓；
-现在只按 `(标题, 纵向位置)` 去重，碎片即使被单独识别、点开后也会被 `seen_key (mid, idx)` 拦下。
+现在同一屏按 `(逐像素摘要, 纵向位置)` 去重（位置差 80px 内视为同一张）。
+打开文章后阅读数会变、整屏摘要会变，所以再加一层：最近 3 篇打开的标题片段只把候选
+**排到后面**（有正常候选先点正常），确认重复后再在当前屏屏蔽这个标题，向下滚动/展开即解除。
+不按标题相似直接跳过；最坏情况是多开一次确认。
 
 ---
 
@@ -729,7 +733,9 @@ known = load_known_titles(store, slug) if skip_known else {}
 scan_max = None          # 只由点开确认过的文章推进（严格模式）
 completed = False        # 是否真的走到了边界/当天末尾
 unresolved = False       # 有文章身份没确认：即使 completed 也要撤销
-seen_key = set(); tried_cards = set()
+seen_key = set(); tried_cards = []      # (屏幕摘要, 纵向位置)
+recent_open = []                        # (位置, 最近打开文章的归一化标题)，最多 3 条
+blocked_titles = set()                  # 确认重复的卡片标题：当前屏不点，滚动/展开后清空
 old_skips = 0; miss = 0; blank = 0
 page_fails = 0; pages_ok = 0   # 连续拿不到页面 / 本轮拿到过页面：用于通道熔断
 
@@ -742,20 +748,25 @@ for _ in range(max_n * 4 + 8):                 # 预算比 3 倍宽，积压时�
     if 有「余下 N 篇」且不是刚点过的:  v.tap_item(more); continue   # 先展开群发
 
     cards = profiles.parse(items, w, h)
-    cards = 排掉 tried_cards ((标题, 纵向位置)) 和左侧头像
+    cards = 排掉 tried_cards (屏幕摘要+位置) / blocked_titles 和左侧头像
     for c in cards:                            # 严格模式不按标题跳过，全部点开确认
         hit = match_known(c.title, known) if skip_known else None
         if hit: scan_max = max(scan_max, hit); old_skips += 1
-        else:   cands.append(c)
+        else:   fresh.append(c)
     if old_skips >= 6: completed = True; break
+    # 最近打开文章的标题片段只排序：先点正常候选，没有正常候选才点疑似重复
+    normal = [c for c in fresh if not _recent_title(recent_open, c.title)]
+    suspect = [c for c in fresh if _recent_title(recent_open, c.title)]
+    cands = normal or suspect
 
     if not cands:                              # 空屏/整屏大图
+        blocked_titles.clear()                 # 滚动后是新内容，解除当前屏屏蔽
         v.scroll_list(h); blank += 1           # 严格模式只小步翻，不做 70~80% 大跳
         if 翻后逐像素摘要和翻前一样: completed = True; break    # 列表到底了
         continue
     blank = 0
 
-    card = cands[0]; tried_cards.add((card.title, card.y // 100))
+    card = cands[0]; tried_cards.append((screen_sig, card.y))
     before = page_urls(dev)
     v.tap_item(card)
     page = wait_article_page(dev, before=before, deadline=deadline)
@@ -780,8 +791,15 @@ for _ in range(max_n * 4 + 8):                 # 预算比 3 倍宽，积压时�
         if not back(): break
         continue
 
+    _rt = _tkey(data.title)
+    if _rt:
+        recent_open.append((card.y, _rt)); del recent_open[:-3]
+
     key = (data.mid, data.idx)
-    if key in seen_key: if not back(): break; v.scroll_list(h); continue
+    if key in seen_key:
+        blocked_titles.add(_tkey(card.title))   # 当前屏不再点这张卡；滚动/展开时清空
+        if not back(): break
+        continue
     seen_key.add(key)
 
     if first_run:                              # 首抓只认今天
@@ -919,7 +937,7 @@ guid = f"{slug}:{biz}:{mid}:{idx}"
 | 群发最后几篇消失 | 没点「余下 N 篇」 |
 | 文章页没加载完就被判定「已过水位线」 | 历史上没校验 mid/标题，mid=0 < 水位线；现在已被 `valid()` + 6 秒轮询拦住（见 8.6 / 9.6） |
 | 库里缺时间的文章一直被标题跳过 | 仅在 `skip_known_titles=true` 时生效；标题命中就跳过，没检查库里那条有没有时间。现在 `match_known` 遇到 `has_ts=False` 会放行去补时间 |
-| 同一屏的标题碎片被反复点开 | 去重键含每轮都变的屏幕指纹；现在改用 `tried_cards (标题, 纵向位置)`，重复点开由 `seen_key (mid,idx)` 兜底 |
+| 同一屏的标题碎片被反复点开 | 去重键含每轮都变的屏幕指纹；现在改用 `tried_cards (屏幕摘要, 纵向位置)`，重复点开由 `seen_key (mid,idx)` 兜底 |
 ---
 
 ## 10. 拟人化：让节奏不像脚本
@@ -1090,6 +1108,25 @@ def worker_loop():
 
 号与号之间还会插入 25~90 秒间隔；服务器版由 systemd timer 每 10 分钟 tick 一次。
 
+### 12.4 GitHub 自动发布（手机端）
+
+每次成功抓取写完 `feed/<slug>/rss.xml` 后，`mobile/publish.py` 会把它映射成
+`<公众号名>.xml`，同步到手机上的 `~/wxrss` 克隆并推送：
+
+```python
+git pull --rebase --autostash          # 先同步远端其他源的更新
+if 去掉 lastBuildDate 后内容相同: return  # 没有新文章就不产生提交
+cp feed/<slug>/rss.xml ~/wxrss/<公众号名>.xml
+git add <公众号名>.xml
+git commit -m "update rss: <公众号名>"
+git push origin main
+```
+
+- 发布失败只写日志，不影响抓取；本地提交保留，下一轮 pull 后一起推。
+- `config.json` 的 `publish_enabled`（默认 true）可以关闭。
+- 手机环境：git 从 Termux deb 解包安装；SSH 复用本机 key，`core.sshCommand` 用
+  `env -u LD_LIBRARY_PATH /system/bin/ssh -F ~/.ssh/config` 走 `ssh.github.com:443`。
+
 ---
 
 ## 13. 从零实现的推荐顺序
@@ -1103,7 +1140,7 @@ def worker_loop():
 | M3 | 视觉+导航：回首页 → 通讯录 → 公众号 → 列表页 | 能稳定进入 BrandServiceIndexUI（多试 5 次都成功） |
 | M4 | 索引跳转 + 进主页 | 输入号名，能进到 ContactInfoUI，标题栏名字对得上 |
 | M5 | 卡片解析 + 点开 + CDP 取数 | 能连续打开 3 篇文章，打印出 title / 时间 / url（CLI 不打印 mid/idx，它们在日志里） |
-| M6 | 水位线 + 入库 + RSS | 第一次抓 N 篇，第二次抓 0 篇；同一天多次群发不跳号；中途中断后补跑能补齐；重复跑不产生重复条目。验收已固化为 `python -m unittest discover -s tests`（26 个用例：16 水位线/严格模式 + 3 提醒 + 7 视觉/导航） |
+| M6 | 水位线 + 入库 + RSS | 第一次抓 N 篇，第二次抓 0 篇；同一天多次群发不跳号；中途中断后补跑能补齐；重复跑不产生重复条目。验收已固化为 `python -m unittest discover -s tests`（28 个用例：18 水位线/严格模式 + 3 提醒 + 7 视觉/导航） |
 | M7 | 调度 + Web UI + 开机自启 | 手机关屏放一晚，第二天有新文自动入库，feed 可订阅 |
 
 每一步失败时**先看截图**：把当前屏幕存下来，人眼判断「现在到底在哪个页面」，
@@ -1121,10 +1158,11 @@ def worker_loop():
 | 一直等不到文章页 | `/proc/net/unix \| grep devtools`；微信 socket 的 `/json/version` | inspector 没开（`Chrome/100` 且 `/json/list=[]`）/ xweb 进程换了 / socket 没重扫。连续 3 次拿不到页面代码会直接报错，不再空转；Web UI 顶部会出红色横幅并振动/闪灯 |
 | 文章页拿到了但 mid=0 | 打印 `location.href` | 页面还没渲染完，要轮询标题+时间 |
 | 抓到的文章没时间（RSS 无 pubDate） | 看日志里「新增 · -」和取数轮询日志 | 页面只出标题没出 `ct`/`#publish_time`；现在 `valid()` 会拦、轮询 6 秒，仍不行就不入库 |
-| 同一卡片被连点几次 | 看「候选」里的标题是否只差一两个字 | OCR 形近字抖动；`tried_cards (标题, 纵向位置)` + `seen_key (mid,idx)` 去重 |
+| 同一卡片被连点几次 | 看「候选」里的标题是否只差一两个字 | OCR 形近字抖动；`tried_cards (屏幕摘要, 纵向位置)` + `seen_key (mid,idx)` 去重 |
 | 每次只抓到 1 篇 | 看日志里「余下 N 篇」有没有出现 | 没展开群发 |
 | 抓到旧文还在读 | 看「已收录」后是否还调用阅读 | 新旧判断和阅读逻辑耦合了 |
 | 重启后服务没起来 | `logcat \| grep termux` | 自启脚本里 `su` 在开机早期不返回 |
+| GitHub 发布失败 | `~/web.log` 搜「发布」；`cd ~/wxrss && git status` | SSH key/443 配置失效、远端有新提交未 rebase、或 git 被 Termux 包升级覆盖；手动 `git pull --rebase --autostash && git push origin main` |
 | 局域网 404 | `curl -I http://127.0.0.1:8765/feed/x.xml` | 路径正则、或者 feed 还没生成 |
 
 ---
@@ -1148,6 +1186,7 @@ def worker_loop():
 | 补跑延迟 | 20~50 分钟 | hit_limit 且有新增，或通道正常但未扫完 |
 | 无进展退避 | 30 分钟，3 次后顺延 | 只有 `page_fails>0 且 pages_ok==0`（一张文章页都打不开），或任务抛错 |
 | 按标题跳过 | `false`（严格模式） | `skip_known_titles`；true 才启用旧的标题匹配跳过，更快但可能漏 |
+| 自动发布 | `true` | `publish_enabled`；每次写完 feed 同步到 `~/wxrss` 并 push |
 
 ### 15.1 本机实测与已做优化（2026-11-29）
 
@@ -1162,11 +1201,13 @@ def worker_loop():
 | `wm size` | 96ms |
 
 已做：手机端 raw 截图（失败回退 PNG）、整屏 OCR 按**逐像素摘要**缓存（不是 768-bit 二值指纹）、
-屏幕尺寸缓存、卡片去重改 `(标题, 纵向位置)`、已收录屏不再当空屏大跳、主页两次 BACK 回列表、
+屏幕尺寸缓存、卡片去重改 `(屏幕摘要, 纵向位置)`、已收录屏不再当空屏大跳、主页两次 BACK 回列表、
 CDP socket 列表缓存 + `/json` 超时 1.2s、`read_article` 复用 extract 的统计。
 稳定性：默认严格模式（不按标题跳过）、边界在“本轮无新增”时放宽到 6 篇、首抓同样。
+发布：`feed/<slug>/rss.xml` → `<公众号名>.xml` → `~/wxrss` pull/commit/push；无变化不提交；
+失败只写日志，不影响抓取（见 12.4）。
 实测同一组 2 篇：113.0s → 95.0s（速度参考）；严格模式会多开边界旧文，速度不再是优先项。
-回归测试 26 个。
+回归测试 28 个。
 
 未做：常驻 root shell（约 5~10s/轮，风险高）、积压时压缩拟人阅读（最大剩余项，
 新文 6~60s/篇）、单页复用 CDP WebSocket、初始列表 OCR 后用固定索引坐标直接跳字母（省一次 4.2s OCR）、
@@ -1192,6 +1233,7 @@ mobile/                     手机端专有
   cdp_local.py              抽象 socket 连接 + HTTP over unix + 最小 WebSocket
   engine.py                 单号抓取引擎（水位线、边界、阅读、超时）
   web.py                    HTTP 服务 + 任务队列 + 调度 + 抓取记录
+  publish.py                把 feed XML 同步到 ~/wxrss 并 push GitHub
   ui.html                   移动端界面（单文件，无框架）
   cli.py                    命令行入口（doctor / test / run）
 
@@ -1201,7 +1243,7 @@ scripts/
   fix_missing_time.py       检查/清理历史缺发布时间的行（默认只报告，--delete 才删）
 
 tests/
-  test_watermark.py         水位线/首抓/中断/严格模式/置顶旧文/取数校验等回归测试（共 26 个用例，python -m unittest discover -s tests）
+  test_watermark.py         水位线/首抓/中断/严格模式/置顶旧文/取数校验等回归测试（共 28 个用例，python -m unittest discover -s tests）
 ```
 
 ---

@@ -409,7 +409,7 @@ chown 给 Termux uid(10173) → 清 `__pycache__` → 调 `/data/adb/service.d/0
 
 > **2026-11-29 更新**：默认已改为严格模式（`skip_known_titles=false`），**不再按标题跳过**；
 > 上表“列表页先按标题比对”“标题包含去重”只适用于可选的速度模式或历史版本。当前卡片去重是
-> `(标题, 纵向位置)`，边界是“有新增 2 篇 / 无新增 6 篇”。详见 14.5.4。
+> `(屏幕摘要, 纵向位置)`，边界是“有新增 2 篇 / 无新增 6 篇”。详见 14.5.4。
 
 ### 已完成
 
@@ -556,6 +556,7 @@ BOOT_COMPLETED 并执行了 `~/.termux/boot/00-werss.sh`（logcat：`Executed fi
 | 通道异常提醒 | 完成 | 连续点开拿不到文章页时：Web UI 顶部持久红色横幅（`alert.json`，通道恢复后自动消失）+ 三组振动/白灯闪；首次立即提醒、持续失效每 3 小时再提醒一次。ROM 发不出系统通知 |
 | Web UI | 完成 | 增删改号、立即抓取、测试抓取、状态、抓取记录、已入库文章、日志 |
 | RSS 输出 | 完成 | /feed/<slug>.xml，局域网只读 |
+| GitHub 发布 | 完成 | 每次抓完把 `feed/<slug>/rss.xml` 映射为 `<公众号名>.xml`，`pull --rebase` + commit + push 到 `Expost/wxrss`；无变化不提交；失败不影响抓取 |
 | 开机自启 | 完成 | Magisk service.d，冷启动 ~30s 后服务可用 |
 | 一键部署 | 完成 | `scripts/deploy_mobile.sh`：push + 清缓存 + 重启 + 探活 |
 
@@ -648,7 +649,7 @@ BOOT_COMPLETED 并执行了 `~/.termux/boot/00-werss.sh`（logcat：`Executed fi
   `alert.json`，Web UI 顶部显示持久红色横幅（含处理步骤），并振动三组 + 白灯闪；
   首次立即提醒，持续失效每 3 小时再提醒一次，任何一次成功打开文章页（含「测试」）后自动清除。
   系统通知在这台 ROM 上发不出（`cmd notification post` NPE），所以用「横幅 + 声光」。
-  另有 `tests/test_alert.py` 3 个用例；加上性能/视觉/严格模式用例，共 26 个（见 14.5.4）。
+  另有 `tests/test_alert.py` 3 个用例；加上性能/视觉/严格模式用例，共 28 个（见 14.5.4）。
 
 **恢复记录（2026-11-29 22:28~22:37，已恢复）**：先用
 
@@ -681,7 +682,7 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
 |---|---|---|
 | `mobile/device.py` | 手机截图优先 raw（16 字节头 + RGBA），失败退回 PNG | 每屏省 ~0.8s |
 | `mobile/vision_local.py` | 整屏 OCR 按逐像素摘要缓存；尺寸缓存 | 打开文章返回/点开失败返回后复用 OCR，省 4.2s/次；摘要只会在画面完全没变时相等 |
-| `mobile/engine.py` | 卡片去重改 `(标题, 纵向位置)`，移除“包含/归一化相等” | 相似标题的另一篇不会被误判成已点过；同一篇的重复点开由 `seen_key` 兜底 |
+| `mobile/engine.py` | 卡片去重改同一屏 `(屏幕摘要, 纵向位置)`，移除“包含/归一化相等” | 相似标题的另一篇不会被误判成已点过；同一篇的重复点开由 `seen_key` 兜底 |
 | `mobile/engine.py` | 已收录卡片占满一屏按普通滚动，不再当“空屏”翻大半屏 | 避免一把跳过新文章 |
 | `werss/discover.py` | 停在主页时两次 BACK 直接回公众号列表（主页→会话页→列表） | 省掉 首页→通讯录→公众号 一圈 |
 | `mobile/cdp_local.py` + `read_article` | socket 列表 1.5s 缓存、`/json` 超时 1.2s、复用 extract 的 chars/scroll | 少起 `su`、少一次 CDP 连接；慢响应不丢页面 |
@@ -697,7 +698,7 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
 | 改动 | 原因 |
 |---|---|
 | 默认 `skip_known_titles=false`：所有候选都点开确认 mid/idx | 标题可能被截断/相似，按标题跳过可能把新文章当旧文。按标题跳过改为可选开关 |
-| 卡片去重改 `(标题, 纵向位置)`，移除包含/归一化相似匹配 | 相似标题的另一篇不会再被当成“已点过”；同一篇 OCR 抖动重复点开由 `seen_key` 兜底 |
+| 卡片去重：同一屏 `(屏幕摘要, 纵向位置)`；最近 3 篇标题片段只排序 + 当前屏屏蔽 | 打开文章后阅读数变化会让整屏摘要变，单纯按位置会反复点同一篇；最近标题片段只延后/屏内屏蔽，不做全局相似跳过 |
 | 到顶/到底/OCR 缓存改用逐像素 blake2b 摘要 | 24x32 二值指纹可能把“中间”与“到顶/到底”判成同一屏，导致少扫；逐像素摘要不会误判 |
 | 边界：有新增时 2 篇更早即停；本轮还没有新增时放宽到 6 篇；首抓同样 | 防止多篇置顶旧文挡在时间线前面，提前收工导致新文永远抓不到 |
 | 认不出卡片也只小步翻，取消 70~80% 大跳 | 整屏封面后面可能还有新文章；小步翻给 OCR 多次机会，宁可多滚几次 |
@@ -705,8 +706,32 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
 | `/json` 超时恢复 1.2s | 慢响应丢一次轮询就可能少一个页面，稳定性优先 |
 
 代价：无新增的一轮最多多点 6 篇边界旧文；按标题跳过只作为可选的速度模式。
-回归测试 26 个（16 水位线/严格模式 + 3 提醒 + 7 视觉/导航），
+回归测试 28 个（18 水位线/严格模式 + 3 提醒 + 7 视觉/导航），
 含“两篇置顶旧文不挡新文”“首抓同样”“严格模式会点开已知卡片”“空屏不做大跳”。
+
+### 14.5.5 2026-11-30 GitHub 自动发布
+
+目标：手机生成的 XML 直接进 `git@github.com:Expost/wxrss.git`（远端已有 19 个以中文公众号名命名的 XML）。
+
+**手机环境**（这台 ROM 的特殊处理）
+
+- Termux 的 `pkg`/`apt` 以 root 运行被禁止；`com.termux` 这个 UID 解析外网域名也失败（root 正常）。
+  因此用 root 从 Termux 仓库下载 `git_2.56.1_aarch64.deb`，`dpkg-deb -x` 到 `$PREFIX`；
+  `libcurl/libexpat/libiconv/openssl/pcre2/zlib/less` 已装。
+- 复制本机 `~/.ssh/id_rsa`（无 passphrase，已授权 `Expost`）到手机 `~/.ssh/id_rsa`。
+- `~/.ssh/config` → `ssh.github.com:443`；仓库 `core.sshCommand` 用
+  `env -u LD_LIBRARY_PATH /system/bin/ssh -F ...`（Termux 的 libssl 会遮蔽系统 ssh 的 libcrypto）。
+- 克隆到 `~/wxrss`，分支 `main`。
+
+**发布逻辑（`mobile/publish.py`）**
+
+`feed/<slug>/rss.xml` → `<公众号名>.xml`：`git pull --rebase --autostash` →
+去掉 `lastBuildDate` 后比较 → 无变化不提交 → 有变化则 copy + `commit "update rss: <name>"`
++ `push origin main`。发布失败只写日志，不影响抓取；本地提交保留，下一轮 pull 后一起推。
+开关：`config.json` 的 `publish_enabled`（默认 `true`）。
+
+已推送：`543ed43` 初始 5 个源、`60f13df` 果壳、`5ffa8bc` 差评X.PIN；
+远端另外 14 个源的文件未动。
 
 ### 14.6 运维速查
 
@@ -725,6 +750,10 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
 | 查 WebView 调试通道 | `su -c "cat /proc/net/unix \| grep devtools"`；微信 socket 的 `/json/version` 应为 `Chrome/142`，`/json/list` 能列出 `mp.weixin.qq.com/s?` |
 | 重开 inspector | 微信里打开 `http://debugxweb.qq.com/?inspector=true`（清数据/迁移后必做一次） |
 | 切回按标题跳过 | 手机 `config.json` 加 `"skip_known_titles": true`（默认 `false` 严格模式；改后更快但可能漏标题相似的新文） |
+| 看发布仓库/提交 | 手机 `~/wxrss`；`git -C ~/wxrss log --oneline -5` |
+| 手动补发一次 | 手机 `python -m mobile.cli run <名称> --slug <slug>`（会写 feed 并发布） |
+| 关闭自动发布 | 手机 `config.json` 加 `"publish_enabled": false`，重启服务 |
+| 发布失败排查 | `~/web.log` 搜「发布」；手动 `cd ~/wxrss && git pull --rebase --autostash && git push origin main` |
 
 ### 14.7 已知限制
 
@@ -744,6 +773,11 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
 7. **默认严格模式的代价**：为了不漏，所有候选卡片都会点开确认，无新增的一轮最多多开 6 篇边界旧文；
    这是有意的“速度换稳定性”。如果哪天改成 `skip_known_titles: true`，就又回到“标题命中就跳过”的
    速度模式，可能漏掉标题被截断/相似的新文章。边界 6 篇仍是启发式上限，不是数学保证。
+8. **OCR 标题抖动仍可能多开**：同一篇在打开后阅读数变化、OCR 标题变体多时，可能被多开几次确认；
+   已用“最近标题片段排序 + 当前屏屏蔽 + 滚动解除”压低，但不保证只开一次。不会丢文章，只消耗单轮预算，靠补跑收敛。
+9. **GitHub 发布依赖手机环境**：git 是从 Termux deb 解包安装的（不在 dpkg 数据库，Termux 包升级
+   可能覆盖/丢失）；SSH 复用本机 `id_rsa`（无口令）并硬编码 `/system/bin/ssh` +
+   `env -u LD_LIBRARY_PATH`；`wxrss` 克隆在 `~/wxrss`。Termux 清数据/重置后需要重新配置。
 
 ### 14.8 下一步（可选，未排期）
 

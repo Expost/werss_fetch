@@ -21,6 +21,35 @@ def _tkey(s: str) -> str:
     return "".join(ch for ch in s if ch.isalnum()).lower()
 
 
+def _pos_tried(tried: list[tuple[bytes, int]], sig: bytes, y: int, tol: int = 80) -> bool:
+    """同一屏、纵向位置相近的卡片视为同一张。
+
+    OCR 标题会抖动（同一张卡这次认成「当傻子了。。」、下次认成完整标题），
+    但它在画面上的纵向位置基本不变；不同卡片的间距通常 >150px。
+    屏幕摘要变了（滚动过/列表重排）就不再用旧位置，避免把新卡片误判成旧卡。
+    """
+    if not sig:
+        return False
+    return any(s == sig and abs(y - ty) <= tol for s, ty in tried)
+
+
+def _recent_title(recent: list[tuple[int, str]], title: str) -> bool:
+    """标题是不是最近打开文章的片段/包含关系。
+
+    只用来给候选排序（疑似重复放到后面），不作为“跳过”依据：
+    没有正常候选时仍会点它，所以不会漏掉另一篇相似标题的文章。
+    """
+    t = _tkey(title)
+    if len(t) < 2:
+        return False
+    for _, full in recent:
+        if not full:
+            continue
+        if t == full or t in full or full in t:
+            return True
+    return False
+
+
 def load_known_titles(store, slug: str, limit: int = 400) -> dict[str, tuple[int, int, bool]]:
     """库里该号已入库文章：归一化标题 -> (mid, idx)。
 
@@ -306,10 +335,12 @@ def run_account(dev, v, store, name: str, slug: str, max_n: int = 3, log=None,
     else:
         log("严格模式：不按标题跳过卡片，候选都会点开确认（速度换稳定性）")
     seen_key: set[tuple[int, int]] = set()   # (mid, idx)：同一轮内避免重复点同一篇
-    # 已经点过的卡片：按 (标题, 纵向位置) 去重。
-    # 不用“标题包含/归一化相等”去重——那会把标题相似的另一篇文章误判成已点过而漏抓；
-    # 同一篇即使 OCR 标题抖动被重复点开，后面的 seen_key (mid,idx) 也会兜住。
-    tried_cards: set[tuple[str, int]] = set()
+    # 已经点过的卡片：(屏幕摘要, 纵向位置)。
+    # OCR 标题会抖，但同一张卡在同一屏上的位置稳定；屏幕变了就不再用旧位置，
+    # 这样既不会反复点同一篇，也不会因为标题相似误跳过另一篇。
+    tried_cards: list[tuple[bytes, int]] = []
+    recent_open: list[tuple[int, str]] = []   # (纵向位置, 刚打开文章的归一化标题)，最多 3 条
+    blocked_titles: set[str] = set()          # 确认重复的卡片标题：当前屏不再点，滚动后解除
     opened = new = 0
     page_fails = 0          # 连续点开却拿不到文章页的次数
     pages_ok = 0            # 本轮成功拿到过文章页的次数：用来区分"通道坏了"和"个别页慢"
@@ -339,6 +370,7 @@ def run_account(dev, v, store, name: str, slug: str, max_n: int = 3, log=None,
         if more is not None and (more.text, more.cy) != last_more:
             last_more = (more.text, more.cy)
             log(f"展开「{more.text.strip()}」")
+            blocked_titles.clear()          # 展开后是新内容，解除当前屏的重复屏蔽
             v.tap_item(more)
             time.sleep(1.4)
             continue
@@ -346,11 +378,12 @@ def run_account(dev, v, store, name: str, slug: str, max_n: int = 3, log=None,
         # 同一篇文章的标题折行后，OCR 会多出一段"碎片"卡片，用包含关系排掉
         # 展开后的"余下 N 篇"是紧凑行，标题可能只 OCR 出一两个字，所以长度只做下限 1；
         # 但左侧的大头像（公众号名字的第一个字）也会被认成卡片，用 x 位置排掉
+        screen_sig = getattr(v, "last_hash", lambda: b"")()
         cards = [c for c in profiles.parse(items, w, h)
                  if c.title.strip() and c.x < w * 0.98
                  and not (len(c.title.strip()) <= 2 and c.x < w * 0.5)
-                 and (c.title, c.y // 100) not in tried_cards]
-        screen_sig = getattr(v, "last_hash", lambda: b"")()
+                 and not _pos_tried(tried_cards, screen_sig, c.y)
+                 and _tkey(c.title) not in blocked_titles]
         # 标题能对上库里已有文章的直接跳过：反复点开旧文再立刻退出，既不像人也很慢
         skipped, fresh_cards = [], []
         for c in cards:
@@ -368,7 +401,12 @@ def run_account(dev, v, store, name: str, slug: str, max_n: int = 3, log=None,
                 log(f"  连续 {old_skips} 篇都是已经收录的，视为扫描完成")
                 completed = True
                 break
-        cands = fresh_cards
+        # 疑似重复（最近打开文章的标题片段）放后面；只有没有正常候选时才点它。
+        # 这样不会因为 OCR 标题抖动反复卡在同一张卡，也不会直接跳过相似标题的新文。
+        normal_cards, suspect_cards = [], []
+        for c in fresh_cards:
+            (suspect_cards if _recent_title(recent_open, c.title) else normal_cards).append(c)
+        cands = normal_cards or suspect_cards
 
         if not cands:
             last_more = None
@@ -377,8 +415,8 @@ def run_account(dev, v, store, name: str, slug: str, max_n: int = 3, log=None,
                 # 否则 OCR 只认出部分卡片时可能一把跳过还没收录的新文章。
                 blank = 0
                 before_hash = screen_sig
+                blocked_titles.clear()      # 向下滚动后是新内容，解除当前屏的重复屏蔽
                 v.scroll_list(h)
-                time.sleep(0.4)
                 after_hash = getattr(v, "screen_hash", lambda: b"")()
                 if before_hash and after_hash and before_hash == after_hash:
                     log("  列表已经到底，按本轮扫描完成处理")
@@ -389,6 +427,7 @@ def run_account(dev, v, store, name: str, slug: str, max_n: int = 3, log=None,
             before_hash = screen_sig
             # 严格模式：认不出卡片也只用小步翻（10~28%），多给 OCR 几次机会。
             # 不做 70~80% 大跳，否则整屏封面后面的一篇新文可能被一次跳过。
+            blocked_titles.clear()
             v.scroll_list(h)
             time.sleep(0.5)
             after_hash = getattr(v, "screen_hash", lambda: b"")()
@@ -401,7 +440,8 @@ def run_account(dev, v, store, name: str, slug: str, max_n: int = 3, log=None,
 
         log("  候选：" + "、".join(c.title[:10] for c in cands[:3]))
         card = cands[0]
-        tried_cards.add((card.title, card.y // 100))
+        if screen_sig:
+            tried_cards.append((screen_sig, card.y))
         log(f"点开：{card.title[:26]}")
         before = page_urls(dev)
         v.tap_item(card)
@@ -458,14 +498,20 @@ def run_account(dev, v, store, name: str, slug: str, max_n: int = 3, log=None,
                 break
             continue
 
+        _rt = _tkey(data.get("title") or "")
+        if _rt:
+            recent_open.append((card.y, _rt))
+            del recent_open[:-3]
+
         key = (data["mid"], data["idx"])
         if key in seen_key:
-            # 同一篇被重复点开：往下挪一点再看下一页卡片
+            # 同一篇被重复点开：当前屏先屏蔽这张卡的标题，下一轮看别的候选；
+            # 向下滚动/展开时会解除屏蔽，所以不会把下一屏的同名新文一起屏蔽。
             log(f"  同一篇（mid={data['mid']}.{data['idx']}），跳过")
+            blocked_titles.add(_tkey(card.title))
             if not back_to_profile(dev, log=log, deadline=deadline):
                 log("回不到公众号主页，结束本次（本轮不推进水位线）")
                 break
-            v.scroll_list(h)
             continue
         seen_key.add(key)
 
@@ -608,7 +654,7 @@ def latest(dev, v, name: str, count: int = 3, log=None, budget_sec: float = 600.
         raise RuntimeError(f"进去的不是 {name} 的主页（activity={dev.current_activity()}）")
 
     out: list[dict] = []
-    used_cards: set[tuple[str, int]] = set()
+    used_cards: list[tuple[bytes, int]] = []
     seen_key: set[tuple[int, int]] = set()
     last_more = None
     blank = 0
@@ -627,10 +673,11 @@ def latest(dev, v, name: str, count: int = 3, log=None, budget_sec: float = 600.
             v.tap_item(more)
             time.sleep(1.4)
             continue
+        screen_sig = getattr(v, "last_hash", lambda: b"")()
         cards = [c for c in profiles.parse(items, w, h)
                  if c.title.strip() and c.x < w * 0.98
                  and not (len(c.title.strip()) <= 2 and c.x < w * 0.5)
-                 and (c.title, c.y // 100) not in used_cards]
+                 and not _pos_tried(used_cards, screen_sig, c.y)]
         print(f"[card] {len(cards)} -> {[c.title[:12] for c in cards[:2]]}")
         if not cards:
             last_more = None
@@ -645,7 +692,8 @@ def latest(dev, v, name: str, count: int = 3, log=None, budget_sec: float = 600.
             continue
         blank = 0
         card = cards[0]
-        used_cards.add((card.title, card.y // 100))
+        if screen_sig:
+            used_cards.append((screen_sig, card.y))
         log(f"点开：{card.title[:26]}")
         before = page_urls(dev)
         v.tap_item(card)

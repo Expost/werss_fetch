@@ -26,6 +26,7 @@ from werss import ocr_lite, rss, store
 
 from . import engine
 from .device import LocalDevice
+from .publish import publish as publish_feed
 from .vision_local import LocalVision
 
 HOME = Path("/data/data/com.termux/files/home/werss_app")
@@ -321,6 +322,8 @@ def worker_loop():
                 out = FEED / acc["slug"] / "rss.xml"
                 out.parent.mkdir(parents=True, exist_ok=True)
                 rss.write_feed(out, acc["name"], arts, max_items=50)
+                if cfg.get("publish_enabled", True):
+                    publish_feed(acc["name"], out, job.add)
                 job.summary = f"新增 {res.get('new', 0)} 篇 · 库内 {st.count(acc['slug'])} 篇"
                 if res.get("timeout"):
                     job.summary += " · 超时收工"

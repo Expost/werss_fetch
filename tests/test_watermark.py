@@ -257,6 +257,21 @@ class WatermarkTests(unittest.TestCase):
         self.assertEqual(r["new"], 1)
         self.assertIn("s:biz:10:1", st.saved)
 
+    def test_pos_tried_dedups_same_screen_position_only(self):
+        # 同一屏、位置相近 → 同一张卡（OCR 标题抖动也不重复点）；
+        # 位置差得远 / 换了屏幕 → 可能是新卡，必须允许点开
+        sig = b"screen-a"
+        tried = [(sig, 300)]
+        self.assertTrue(engine._pos_tried(tried, sig, 350))
+        self.assertFalse(engine._pos_tried(tried, sig, 500))
+        self.assertFalse(engine._pos_tried(tried, b"screen-b", 300))
+
+    def test_recent_title_only_ranks_fragments(self):
+        full = engine._tkey("买了宝妈同款的创业主机后，我被人当傻子了。。。")
+        recent = [(400, full)]
+        self.assertTrue(engine._recent_title(recent, "当傻子了。。"))
+        self.assertFalse(engine._recent_title(recent, "另一篇完全不同的文章"))
+
     def test_blank_screen_uses_small_scroll_not_big_jump(self):
         # 严格模式：认不出卡片时也只能小步翻，不能 70~80% 大跳，否则封面后的新文可能被跳过
         from unittest.mock import patch as _patch
