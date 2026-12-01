@@ -14,9 +14,8 @@ db_path: werss.db
 ocr:
   backend: lite      # rapid = RapidOCR(准) / lite = 纯 numpy(快一倍)
 
-# 调度：每个号计划时间前后 ±jitter_min 分钟，每天有 skip_day_prob 概率不跑
-jitter_min: 12
-skip_day_prob: 0.14
+# 调度：每个号计划时间前后 ±jitter_min 分钟；不按天跳过
+jitter_min: 90
 retry_minutes: 30
 gap_min: 25
 gap_max: 90

@@ -1069,10 +1069,10 @@ CREATE INDEX idx_articles_slug_ts ON articles(slug, publish_ts DESC);
 cron 是固定时刻，一眼就能看出是机器。这里的规则：
 
 ```python
-seed = md5(f"{slug}|{日期}")            # 每个号每天一个固定种子
+seed = md5(f"{slug}|{日期}|{时段}")     # 每个号每个时段一个固定种子
 rng  = Random(seed)
-skip = rng.random() < 0.14              # 14% 概率今天不抓这个号
-when = 计划时间 + rng.uniform(-12, 12) 分钟
+when = 计划时间 + rng.uniform(-90, 90) 分钟
+# 不再按天跳过
 ```
 
 用「固定种子」而不是纯随机，是为了**可复现**：同一天重启程序，排期不会变。
@@ -1188,8 +1188,8 @@ git push origin main
 | OCR 线程 | 4 | arm64 手机上最优 |
 | 首抓上限 | 6 篇 | 一天多次群发也够 |
 | 单号时长上限 | 12 分钟 | `run_timeout_min` |
-| 调度抖动 | ±12 分钟 | `jitter_min` |
-| 跳过概率 | 14% | `skip_day_prob` |
+| 调度抖动 | ±90 分钟 | `jitter_min` |
+| 跳过概率 | 0（已移除） | 兼容旧配置，不再生效 |
 | 补跑 | 不再按篇数 | 一次扫到边界/当天末尾；只有超时/异常才重试 |
 | 无进展退避 | 30 分钟，3 次后顺延 | 只有 `page_fails>0 且 pages_ok==0`（一张文章页都打不开），或任务抛错 |
 | 按标题跳过 | `false`（严格模式） | `skip_known_titles`；true 才启用旧的标题匹配跳过，更快但可能漏 |

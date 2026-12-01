@@ -40,8 +40,8 @@ class Config:
     db_path: str = "werss.db"
     ocr_backend: str = "rapid"       # rapid | lite
     # 调度
-    jitter_min: float = 12.0          # 计划时间前后随机偏移（分钟）
-    skip_day_prob: float = 0.14       # 每天有 14% 概率不跑（约每周一天）
+    jitter_min: float = 90.0          # 计划时间前后随机偏移（分钟）
+    skip_day_prob: float = 0.0        # 兼容旧配置；不再按天跳过
     retry_minutes: float = 30.0       # 失败后多久重试
     max_delay_hours: float = 6.0      # 错过计划超过这个时长就顺延到明天
     catchup_minutes: tuple[int, int] = (20, 50)   # 触发上限后多久补跑
@@ -66,8 +66,8 @@ class Config:
             stop_after_known=data.get("stop_after_known", 3),
             db_path=data.get("db_path", "werss.db"),
             ocr_backend=(data.get("ocr") or {}).get("backend", "rapid"),
-            jitter_min=data.get("jitter_min", 12.0),
-            skip_day_prob=data.get("skip_day_prob", 0.14),
+            jitter_min=data.get("jitter_min", 90.0),
+            skip_day_prob=data.get("skip_day_prob", 0.0),
             retry_minutes=data.get("retry_minutes", 30.0),
             max_delay_hours=data.get("max_delay_hours", 6.0),
             gap_min=data.get("gap_min", 25.0),

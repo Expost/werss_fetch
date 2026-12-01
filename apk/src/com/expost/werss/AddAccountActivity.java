@@ -89,7 +89,7 @@ public class AddAccountActivity extends Activity {
         body.addView(add, fieldLp());
 
         TextView hint = Ui.text(this,
-                "每天在这些时间各跑一次；时间会带上随机抖动，并保留每日跳过一次的概率。",
+                "每天在这些时间各跑一次；时间会在计划点附近随机偏移（默认 ±90 分钟），不会按天跳过。",
                 12, Ui.MUTED, false);
         hint.setPadding(0, 0, 0, Ui.dp(this, 16));
         body.addView(hint);

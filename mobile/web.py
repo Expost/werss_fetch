@@ -97,7 +97,7 @@ def _android_notify(title: str, text: str, nid: int = 2001) -> None:
 def load_cfg() -> dict:
     if CONFIG.exists():
         return json.loads(CONFIG.read_text(encoding="utf-8"))
-    return {"accounts": [], "jitter_min": 12, "skip_day_prob": 0.14,
+    return {"accounts": [], "jitter_min": 90,
             "run_timeout_min": 12}
 
 
@@ -434,19 +434,19 @@ def _schedule_times(acc: dict) -> list[str]:
 
 
 def _plan_slots(acc: dict, day, cfg: dict) -> list[tuple[datetime, bool]]:
-    """一天内每个计划时间一个 (时间, 当天是否跳过)。"""
-    seed = hashlib.md5(f"{acc['slug']}|{day.isoformat()}".encode()).hexdigest()
-    rng = random.Random(int(seed[:12], 16))
-    skip = rng.random() < cfg.get("skip_day_prob", 0.14)
+    """一天内每个计划时间一个 (时间, 是否跳过)。
+
+    不再做按天随机跳过；每个时段在计划时间附近抖动，默认 ±90 分钟。
+    """
     slots = []
     for t in _schedule_times(acc):
         hh, mm = t.split(":")
         base = datetime.combine(day, datetime.min.time(), tzinfo=TZ).replace(
             hour=int(hh), minute=int(mm))
-        seed2 = hashlib.md5(f"{acc['slug']}|{day.isoformat()}|{t}".encode()).hexdigest()
-        jrng = random.Random(int(seed2[:12], 16))
+        seed = hashlib.md5(f"{acc['slug']}|{day.isoformat()}|{t}".encode()).hexdigest()
+        jrng = random.Random(int(seed[:12], 16))
         slots.append((base + timedelta(minutes=jrng.uniform(
-            -cfg.get("jitter_min", 12), cfg.get("jitter_min", 12))), skip))
+            -cfg.get("jitter_min", 90), cfg.get("jitter_min", 90))), False))
     return slots
 
 
@@ -463,13 +463,7 @@ def _schedule_next_day(slug: str, cfg: dict, days: int = 1) -> None:
         st.set_next_due(slug, (now + timedelta(days=days)).isoformat())
         return
     day = now.date() + timedelta(days=days)
-    for _ in range(14):
-        for when, skip in _plan_slots(acc, day, cfg):
-            if not skip:
-                st.set_next_due(slug, when.isoformat())
-                return
-        day += timedelta(days=1)
-    st.set_next_due(slug, (now + timedelta(days=days)).isoformat())
+    st.set_next_due(slug, _plan_slots(acc, day, cfg)[0][0].isoformat())
 
 
 def _schedule_next_future(slug: str, cfg: dict) -> None:
@@ -481,8 +475,8 @@ def _schedule_next_future(slug: str, cfg: dict) -> None:
     now = datetime.now(TZ)
     day = now.date()
     for _ in range(14):
-        for when, skip in _plan_slots(acc, day, cfg):
-            if not skip and when > now:
+        for when, _ in _plan_slots(acc, day, cfg):
+            if when > now:
                 st.set_next_due(slug, when.isoformat())
                 return
         day += timedelta(days=1)
@@ -495,8 +489,8 @@ def _plan_next(slug: str, cfg: dict, res: dict | None = None):
         nxt = datetime.now(TZ) + timedelta(minutes=random.randint(20, 50))
         store.Store(str(DB)).set_next_due(slug, nxt.isoformat())
         return
-    # 完成一轮后不要直接跳到明天：如果是手动/提前跑，今天计划时间还没到，
-    # 仍应保留今天的计划；否则当天后续更新会被跳过，直到明天甚至跳过日之后。
+    # 完成一轮后不要直接跳到明天：如果是手动/提前跑，今天后续时段还没到，
+    # 仍应保留今天的计划。
     _schedule_next_future(slug, cfg)
 
 
@@ -562,9 +556,9 @@ def scheduler_loop():
                     day = now.date()
                     found = False
                     for _ in range(14):
-                        for when, skip in _plan_slots(acc, day, cfg):
+                        for when, _ in _plan_slots(acc, day, cfg):
                             # 错过太久就不补，顺延到明天，避免启动瞬间连跑好几个号
-                            if not skip and when > now - timedelta(hours=6):
+                            if when > now - timedelta(hours=6):
                                 st.set_next_due(acc["slug"], when.isoformat())
                                 found = True
                                 break

@@ -95,6 +95,14 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(web._schedule_times({"schedule": "09:30, 15:20"}),
                          ["09:30", "15:20"])
 
+    def test_no_skip_even_with_legacy_probability(self):
+        cfg = {"accounts": [{"name": "果壳", "slug": "guoke", "schedule": "09:30"}],
+               "jitter_min": 0, "skip_day_prob": 1.0}
+        from datetime import date
+        slots = web._plan_slots(cfg["accounts"][0], date(2026, 12, 1), cfg)
+        self.assertEqual(len(slots), 1)
+        self.assertFalse(slots[0][1])
+
 
 if __name__ == "__main__":
     unittest.main()

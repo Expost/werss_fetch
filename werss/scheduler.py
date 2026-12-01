@@ -1,4 +1,4 @@
-"""调度：每个公众号一个计划时间，带每日抖动 + 随机跳过。
+"""调度：每个公众号一个计划时间，带每日抖动；不再按天跳过。
 
 用法（由 systemd timer 每 10 分钟调一次）：
     python -m werss.scheduler tick
@@ -43,11 +43,9 @@ def _parse_schedule(s: str) -> dtime:
 
 def plan_for(acc: Account, day: date, cfg: Config) -> tuple[datetime, bool]:
     """返回 (执行时间, 当天是否跳过)。"""
-    rng = _rng(acc.slug, day.isoformat())
-    skip = rng.random() < cfg.skip_day_prob
     base = datetime.combine(day, _parse_schedule(acc.schedule), tzinfo=TZ)
-    jitter = rng.uniform(-cfg.jitter_min, cfg.jitter_min)
-    return base + timedelta(minutes=jitter), skip
+    jitter = _rng(acc.slug, day.isoformat()).uniform(-cfg.jitter_min, cfg.jitter_min)
+    return base + timedelta(minutes=jitter), False
 
 
 def next_plan(acc: Account, after: datetime, cfg: Config) -> datetime:

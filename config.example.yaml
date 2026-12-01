@@ -25,3 +25,6 @@ accounts:
   - name: "另一个公众号"
     slug: another
     schedule: "21:10"
+
+# 调度：计划时间前后随机偏移；默认 ±90 分钟
+jitter_min: 90
