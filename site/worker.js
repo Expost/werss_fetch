@@ -25,6 +25,13 @@ function esc(s) {
   }[c]));
 }
 
+function fmtCst(iso) {
+  const d = new Date(iso);
+  if (!iso || Number.isNaN(d.getTime())) return iso || "";
+  const cst = new Date(d.getTime() + 8 * 3600 * 1000);
+  return cst.toISOString().slice(0, 16).replace("T", " ") + " +08";
+}
+
 function feedName(xml, fallback) {
   const m = xml.match(/<channel[^>]*>[\s\S]*?<title[^>]*>([\s\S]*?)<\/title>/i);
   return (m ? m[1].replace(/<[^>]+>/g, "").trim() : fallback).slice(0, 80) || fallback;
@@ -37,7 +44,7 @@ async function manifest(env) {
 async function index(env) {
   const list = await manifest(env);
   const rows = list.map(f => `<li><a href="/feed/${encodeURIComponent(f.slug)}.xml">${esc(f.name)}</a>
-    <span>${esc(f.updated || "")} · ${Math.round((f.bytes || 0) / 1024)} KB</span></li>`).join("");
+    <span>${esc(fmtCst(f.updated))} · ${Math.round((f.bytes || 0) / 1024)} KB</span></li>`).join("");
   return new Response(`<!doctype html><html lang="zh"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>公众号 RSS</title>
