@@ -80,6 +80,15 @@
 <button class="primary" onclick="doTest()">开始抓取</button>
 <pre id="out" style="margin-top:8px">（结果会显示在这里）</pre>
 
+<h2>发布到网站</h2>
+<input id="pu" placeholder="https://你的-worker.workers.dev/api/feeds">
+<input id="pt" type="password" placeholder="上传 token（留空则不修改）">
+<label style="display:flex;align-items:center;gap:8px;margin:4px 2px 10px;color:#9aa4b2;font-size:13px">
+  <input id="pe" type="checkbox" style="width:auto;margin:0"> 启用发布
+</label>
+<button class="primary" onclick="savePub()">保存发布设置</button>
+<div id="pstat" class="meta" style="margin:8px 2px 0"></div>
+
 <h2>抓取记录</h2>
 <div id="runs" class="card" style="padding:6px 12px"></div>
 
@@ -115,6 +124,7 @@ function refresh() {
     updateStatus();
     maybeToast(s);
     render();
+    if (!loadPub._done) { loadPub._done = true; loadPub(); }
   }).catch(function(){});
 }
 
@@ -263,6 +273,25 @@ function toggleRecs(slug) {
   fetch("/api/articles?slug=" + encodeURIComponent(slug)).then(function(r){ return r.json(); })
     .then(function(d){ openRecs[slug] = d.articles || []; render(); })
     .catch(function(){ openRecs[slug] = []; render(); });
+}
+
+function loadPub() {
+  fetch("/api/publish").then(function(r){ return r.json(); }).then(function(p){
+    el("pu").value = p.url || "";
+    el("pe").checked = !!p.enabled;
+    el("pstat").textContent = "模式 " + (p.mode || "git") +
+      " · " + (p.has_token ? "已保存 token" : "未保存 token");
+  }).catch(function(){});
+}
+
+function savePub() {
+  post("/api/publish", { url:el("pu").value.trim(), token:el("pt").value.trim(),
+                         enabled:el("pe").checked }).then(function(r){
+    if (r.error) { alert(r.error); return; }
+    el("pt").value = "";
+    loadPub();
+    alert("发布设置已保存");
+  });
 }
 
 function add() {

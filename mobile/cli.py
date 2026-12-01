@@ -67,7 +67,7 @@ def cmd_run(args):
     out = HOME / "feed" / args.slug / "rss.xml"
     out.parent.mkdir(parents=True, exist_ok=True)
     rss.write_feed(out, args.name, arts, max_items=50)
-    publish_feed(args.name, out, print)
+    publish_feed(args.name, out, print, slug=args.slug)
     print("feed:", out, len(arts), "items")
     return 0 if "error" not in res else 2
 

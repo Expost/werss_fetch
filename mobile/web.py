@@ -322,7 +322,7 @@ def worker_loop():
                 out.parent.mkdir(parents=True, exist_ok=True)
                 rss.write_feed(out, acc["name"], arts, max_items=50)
                 if cfg.get("publish_enabled", True):
-                    publish_feed(acc["name"], out, job.add)
+                    publish_feed(acc["name"], out, job.add, slug=acc["slug"], config=cfg)
                 job.summary = f"新增 {res.get('new', 0)} 篇 · 库内 {st.count(acc['slug'])} 篇"
                 if res.get("timeout"):
                     job.summary += " · 超时收工"
@@ -577,6 +577,15 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/state":
             self._json(self.state())
             return
+        if u.path == "/api/publish":
+            cfg = load_cfg()
+            self._json({
+                "mode": cfg.get("publish_mode", "git"),
+                "url": cfg.get("publish_url", ""),
+                "enabled": bool(cfg.get("publish_enabled", False)),
+                "has_token": bool(cfg.get("publish_token")),
+            })
+            return
         if u.path == "/api/job":
             jid = parse_qs(u.query).get("id", [""])[0]
             job = JOBS.get(jid)
@@ -651,6 +660,20 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path == "/api/accounts":
                 self._json(self.accounts_action(data))
+            elif u.path == "/api/publish":
+                url = (data.get("url") or "").strip().rstrip("/")
+                token = (data.get("token") or "").strip()
+                if url and not (url.startswith("https://") or url.startswith("http://")):
+                    self._json({"error": "publish_url 必须是 http(s) URL"}, 400)
+                    return
+                cfg = load_cfg()
+                cfg["publish_enabled"] = bool(data.get("enabled"))
+                cfg["publish_mode"] = "http"
+                cfg["publish_url"] = url
+                if token:
+                    cfg["publish_token"] = token
+                save_cfg(cfg)
+                self._json({"ok": True, "has_token": bool(cfg.get("publish_token"))})
             elif u.path == "/api/test":
                 name = (data.get("name") or "").strip()
                 if not name:
