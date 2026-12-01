@@ -329,7 +329,7 @@ python -m werss.scheduler status
 | CDP | adb forward + localhost | 直连抽象 socket |
 
 形态：Termux 里跑 Python 服务（绑定 0.0.0.0:8765，浏览器访问 127.0.0.1:8765），浏览器打开即可配置和测试，
-可添加到主屏幕当 App 用；后续再考虑套 WebView 壳编译成 APK。
+可添加到主屏幕当 App 用；APK 版本已改为原生 Android 界面。
 
 服务器端代码（本仓库）保持不动，两套并存。
 
@@ -808,10 +808,10 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
 
 - 新增 `apk/`：Android 原生壳（Java）+ 内置 Python 3.14 运行时 + 现有 `mobile/`/`werss/` 代码 + OCR 模型。
 - 首次启动解压运行时到 `/data/data/com.expost.werss/files/`，以 root 启动 `python -m mobile.web`；
-  WebView 加载 `http://127.0.0.1:18765`，不需要 Termux。
+  原生 Android 界面通过 `http://127.0.0.1:18765` 调本机 API，不需要 Termux。
 - `mobile/device.py` 修复：APK 的 `LD_LIBRARY_PATH/PYTHONHOME` 不再传给 `su -c` 的
   `screencap/input/wm/dumpsys`，否则系统二进制会加载 Termux 库而失败。
-- 真机验证：APK 首次启动解压、WebView 显示、root 截图/点击、进入公众号、打开文章、CDP 取数均成功；
+- 真机验证：APK 首次启动解压、原生界面显示、root 截图/点击、进入公众号、打开文章、CDP 取数均成功；
   `测试` 抓到 1 篇，`立即抓取` 打开 3 篇、新增 0 篇、扫描完成。
 - 现状：APK 约 103MB，内置运行时解压约 265MB；默认端口 18765；默认关闭 GitHub 发布。
 - 已去掉 `scipy`/`pip`，OCR 连通域改为纯 numpy；仍保留 `numpy`/`onnxruntime`/`PIL`/`pypinyin`。
@@ -821,7 +821,8 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
 
 | 要做的事 | 命令 / 入口 |
 |---|---|
-| 打开 App | 手机浏览器 http://127.0.0.1:8765（可添加到主屏幕） |
+| 打开 App（Termux） | 手机浏览器 http://127.0.0.1:8765（可添加到主屏幕） |
+| 打开 App（APK） | 桌面 werss / `adb shell am start -n com.expost.werss/.MainActivity` |
 | 阅读器订阅 | http://192.168.2.189:8765/feed/<slug>.xml |
 | 改完代码发布 | `scripts/deploy_mobile.sh`（默认 192.168.2.189:5555） |
 | 重启服务 | `su -c "sh /data/adb/service.d/00-werss.sh"` |

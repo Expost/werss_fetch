@@ -17,14 +17,15 @@ javac -source 8 -target 8 -Xlint:-options -classpath "$JAR" \
 "$BT/d8" --lib "$JAR" --output "$APK/build/dex" $(find "$APK/build/classes" -name '*.class')
 "$BT/aapt2" link -o "$APK/build/base.apk" -I "$JAR" \
   --manifest "$APK/AndroidManifest.xml" -A "$APK/assets" \
-  --min-sdk-version 29 --target-sdk-version 29 --version-code 6 --version-name 0.6.0
+  --min-sdk-version 29 --target-sdk-version 29 --version-code 7 --version-name 0.7.0
 ( cd "$APK/build" && zip -q -j base.apk dex/classes.dex )
 "$BT/zipalign" -f 4 "$APK/build/base.apk" "$APK/build/aligned.apk"
-if [ ! -f "$APK/build/debug.keystore" ]; then
-  keytool -genkeypair -keystore "$APK/build/debug.keystore" -storepass android \
+KEYSTORE="${KEYSTORE:-$HOME/.android/debug.keystore}"
+if [ ! -f "$KEYSTORE" ]; then
+  keytool -genkeypair -keystore "$KEYSTORE" -storepass android \
     -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
     -dname "CN=Android Debug,O=Android,C=US"
 fi
-"$BT/apksigner" sign --ks "$APK/build/debug.keystore" --ks-pass pass:android \
+"$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android \
   --key-pass pass:android --out "$APK/build/werss.apk" "$APK/build/aligned.apk"
 echo "$APK/build/werss.apk"

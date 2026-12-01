@@ -749,15 +749,15 @@ web 层 `_plan_next` 只看 `hit_limit`，不管有没有进展都 20~50 分钟�
 ## 单 APK（root，不需要 Termux）
 
 仓库新增 `apk/`：一个 root-only APK 包装，内置 Python 运行时、现有 `mobile/`/`werss/` 代码和 OCR 模型。
-首次启动解压到 APK 私有目录，以 root 运行 `python -m mobile.web`，WebView 打开本机界面；不再需要安装/打开 Termux。
+首次启动解压到 APK 私有目录，以 root 运行 `python -m mobile.web`，APK 原生界面通过本机 API 管理；不再需要安装/打开 Termux。
 
 当前体积约 103MB；已去掉 scipy/pip，并改用纯 numpy 连通域。要再明显缩小必须原生重写 OCR/导航/UI（目标约 40MB）。
 
-- 安装：`adb install -r dist/werss-0.6.0.apk`
+- 安装：`adb install -r apk/build/werss.apk`（或 `dist/werss-0.7.0.apk`）
 - 首次启动在 Magisk/KernelSU 给 `werss` root 权限，等待解压（约 327MB）
 - 默认端口 18765；若检测到 Termux 的旧 `werss.db`，首次会复制一份（不覆盖 APK 自己的库）
-- Web UI 增加「发布到网站」：填 Worker 的 `publish_url` 和 token；只走 Cloudflare，不再有 git
-- Web UI 增加「抓取设置」：`fetch_full_text` 开关，关闭后新文章不存正文且 RSS 不输出 `content:encoded`
+- 原生界面增加「发布到网站」：填 Worker 的 `publish_url` 和 token；只走 Cloudflare，不再有 git
+- 原生界面增加「抓取设置」：`fetch_full_text` 开关，关闭后新文章不存正文且 RSS 不输出 `content:encoded`
 - 网站部署见 `site/README.md`（一个 Cloudflare Worker + KV，公开读、token 写）
 - 构建说明和限制见 `apk/README.md`；构建脚本 `scripts/build_apk.sh`
 - 仍是 root + 微信 8.0.63 + 当前屏幕坐标；没有原生重写 OCR/导航，内部复用 Python 引擎

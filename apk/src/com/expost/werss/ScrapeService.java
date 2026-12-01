@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 
 public class ScrapeService extends Service {
     static final int PORT = 18765;
+    static final String ACTION_RESTART = "com.expost.werss.RESTART";
     private static final String CHANNEL = "werss";
     private Thread worker;
 
@@ -35,11 +36,23 @@ public class ScrapeService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         startForeground(1, notification("werss 正在启动"));
+        if (intent != null && ACTION_RESTART.equals(intent.getAction())) {
+            new Thread(this::restartServer, "werss-restart").start();
+            return START_STICKY;
+        }
         if (worker == null || !worker.isAlive()) {
             worker = new Thread(this::bootstrapAndRun, "werss-boot");
             worker.start();
         }
         return START_STICKY;
+    }
+
+    private void restartServer() {
+        status("正在重启抓取服务...");
+        root("for p in $(pidof python3.14); do kill $p; done", 30);
+        try { Thread.sleep(800); } catch (InterruptedException ignored) {}
+        worker = new Thread(this::bootstrapAndRun, "werss-boot");
+        worker.start();
     }
 
     private Notification notification(String text) {
