@@ -1,0 +1,150 @@
+import sys
+import unittest
+from unittest.mock import patch
+
+ROOT = "/home/ghost/werss_fetch"
+sys.path.insert(0, ROOT)
+
+from mobile import engine
+from werss.ocr import Item
+
+
+def it(text, left=430, top=0, right=800, bottom=None):
+    if bottom is None:
+        bottom = top + 55
+    return Item(text, 0.95, left, top, right, bottom)
+
+
+def screen(expanded=False, incomplete=False):
+    items = [it("测试", left=400, top=80, right=600, bottom=130)]
+    items += [it("今天", top=180), it("今天新文章", top=260), it("阅读100赞1", left=90, top=320, right=500)]
+    items += [it("昨天", top=450)]
+    for i, title in enumerate(("文章一", "文章二", "文章三"), start=1):
+        top = 520 + (i - 1) * 200
+        items += [it(title, top=top), it("阅读10赞1", left=90, top=top + 55, right=500)]
+    if expanded:
+        for i, title in enumerate(("隐藏四", "隐藏五", "隐藏六"), start=4):
+            top = 1120 + (i - 4) * 180
+            items += [it(title, top=top), it("阅读10赞1", left=90, top=top + 55, right=500)]
+    items += [it("余下3篇", left=120, top=1700, right=300)]
+    if incomplete:
+        items += [it("下一组", top=1850), it("阅读10赞1", left=90, top=1905, right=500)]
+    return items
+
+
+class FakeDev:
+    def __init__(self):
+        self.cur = ""
+    def wake(self):
+        return True
+    def current_activity(self):
+        return "com.tencent.mm/.plugin.profile.ui.ContactInfoUI"
+    def swipe(self, *a):
+        pass
+    def keyevent(self, *a):
+        pass
+
+
+class FakeVision:
+    def __init__(self, dev, expanded=False, incomplete=False):
+        self.dev = dev
+        self.items = screen(expanded=expanded, incomplete=incomplete)
+        self.expanded = expanded
+        self.sig = b"screen-initial"
+    def size(self):
+        return (1080, 2160)
+    def read(self, crop=None):
+        return self.items
+    def last_hash(self):
+        return self.sig
+    def screen_hash(self):
+        return self.sig
+    def tap_item(self, item):
+        text = getattr(item, "title", None) or getattr(item, "text", "")
+        if "余下" in text or "查看更多" in text:
+            if self.expanded:
+                return
+            self.items = screen(expanded=True, incomplete=False)
+            self.sig = b"screen-expanded"
+            return
+        self.dev.cur = text
+    def scroll_list(self, h):
+        return 100
+
+
+class FakeStore:
+    def __init__(self, prefix=10, floor=5):
+        self.prefix = prefix
+        self.floor = floor
+        self.saved = {}
+        self.state = (prefix, floor)
+    def group_state(self, slug):
+        return (self.prefix, self.floor)
+    def set_group_state(self, slug, prefix, floor):
+        self.prefix, self.floor = prefix, floor
+        self.state = (prefix, floor)
+    def save(self, data):
+        if data["guid"] in self.saved:
+            return False
+        self.saved[data["guid"]] = data
+        return True
+    def enrich(self, data):
+        return False
+    def refresh_meta(self, data):
+        return False
+    def articles(self, slug, limit=50):
+        return list(self.saved.values())
+    def set_watermark(self, slug, mid, idx):
+        self.watermark = (mid, idx)
+
+
+def payload(title):
+    table = {
+        "今天新文章": (20, 1), "文章一": (10, 1), "文章二": (10, 2), "文章三": (10, 3),
+        "隐藏四": (10, 4), "隐藏五": (10, 5), "隐藏六": (10, 6), "下一组": (5, 1),
+    }
+    mid, idx = table[title]
+    return {"title": title, "mid": mid, "idx": idx, "biz": "biz", "account": "测试",
+            "publish_text": "2026年12月1日 00:00", "publish_ts": 1796054400,
+            "url": f"https://mp.weixin.qq.com/s?__biz=biz&mid={mid}&idx={idx}",
+            "guid": f"s:biz:{mid}:{idx}"}
+
+
+def run(store, expanded=False, incomplete=False):
+    dev = FakeDev()
+    v = FakeVision(dev, expanded=expanded, incomplete=incomplete)
+    with patch.object(engine.discover, "find_and_open", return_value=True), \
+         patch.object(engine, "scroll_to_top", return_value=True), \
+         patch.object(engine, "page_urls", return_value=set()), \
+         patch.object(engine, "wait_article_page", return_value={"url": "x"}), \
+         patch.object(engine, "extract", side_effect=lambda d, p, slug: payload(d.cur)), \
+         patch.object(engine, "read_article"), \
+         patch.object(engine, "back_to_profile", return_value=True):
+        return engine.run_account(dev, v, store, "测试", "s", full_text=False)
+
+
+class GroupMoreTests(unittest.TestCase):
+    def test_hidden_cards_are_fetched_before_next_group(self):
+        st = FakeStore(prefix=10, floor=5)
+        r = run(st, expanded=True)
+        self.assertEqual(r["completed"], 1)
+        self.assertEqual(r["new"], 7)       # 今天新文章 + 10 组 6 篇
+        ids = sorted((d["mid"], d["idx"]) for d in st.saved.values())
+        self.assertIn((10, 6), ids)
+        self.assertEqual(st.prefix, 20)
+
+    def test_incomplete_group_does_not_advance_prefix(self):
+        st = FakeStore(prefix=10, floor=5)
+        r = run(st, expanded=False, incomplete=True)
+        self.assertEqual(r["completed"], 0)
+        self.assertEqual(st.prefix, 10)
+        self.assertNotIn("s:biz:10:6", st.saved)
+
+    def test_more_keywords(self):
+        self.assertTrue(engine._is_more("余下3篇"))
+        self.assertTrue(engine._is_more("查看更多"))
+        self.assertFalse(engine._is_more("余下很多篇"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -53,7 +53,7 @@ def _recent_title(recent: list[tuple[int, str]], title: str) -> bool:
 
 def _is_more(text: str) -> bool:
     t = (text or "").strip()
-    return (t.startswith("余下") and len(t) <= 8) or t in ("查看更多", "更多消息", "全部消息")
+    return bool(re.fullmatch(r"余下\d+篇", t)) or t in ("查看更多", "更多消息", "全部消息")
 
 
 def page_urls(dev) -> set:
@@ -392,7 +392,9 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
         if more is not None:
             # 只记录本组还有几篇，不急着点；当前屏上的卡片优先处理。
             mm = re.match(r"余下(\d+)篇", more.text.strip())
-            if mm and cur_mid is not None:
+            # 只有当前组已经露出 3 篇时，这个「余下」才可信属于当前组；
+            # 否则它很可能是下面某一组的，不能拿它给当前组凑数。
+            if mm and cur_mid is not None and len(cur_idxs) >= 3:
                 cur_expected = max(cur_expected, 3 + int(mm.group(1)))
 
         screen_sig = getattr(v, "last_hash", lambda: b"")()
