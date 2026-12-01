@@ -1,11 +1,14 @@
 """手机端抓取引擎：导航 -> 卡片 -> 点开 -> 取数 -> 阅读 -> 返回。"""
 from __future__ import annotations
 
+import json
+import os
 import random
 import re
 import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from werss import discover, profiles
 from werss.article import JS_EXTRACT, clean_url, parse_publish
@@ -49,6 +52,45 @@ def _recent_title(recent: list[tuple[int, str]], title: str) -> bool:
         if t == full or t in full or full in t:
             return True
     return False
+
+
+def _record_title_mismatch(slug: str, card, data: dict) -> None:
+    """记录 OCR 卡片标题和 CDP 页面标题的差异，供后续噪声分析。
+
+    不改抓取行为：等于/正常包含不记；短片段和完全不同的标题写入
+    $WERSS_HOME/ocr_noise.jsonl，每行一个 JSON。
+    """
+    ocr = (getattr(card, "title", "") or "").strip()
+    cdp = (data.get("title") or "").strip()
+    a, b = _tkey(ocr), _tkey(cdp)
+    if not a or not b or a == b:
+        return
+    if a in b:
+        kind = "short_fragment" if len(a) <= 6 else None
+    elif b in a:
+        kind = "cdp_fragment"
+    else:
+        kind = "different"
+    if kind is None:
+        return
+    home = Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app"))
+    rec = {
+        "at": datetime.now(TZ).isoformat(timespec="seconds"),
+        "slug": slug,
+        "account": data.get("account") or "",
+        "ocr_title": ocr,
+        "cdp_title": cdp,
+        "kind": kind,
+        "mid": data.get("mid"),
+        "idx": data.get("idx"),
+        "x": getattr(card, "x", None),
+        "y": getattr(card, "y", None),
+    }
+    try:
+        with (home / "ocr_noise.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
 
 
 def _is_more(text: str) -> bool:
@@ -503,6 +545,7 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
                 break
             continue
 
+        _record_title_mismatch(slug, card, data)
         opened += 1
         _rt = _tkey(data.get("title") or "")
         if _rt:

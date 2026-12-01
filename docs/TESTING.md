@@ -40,3 +40,13 @@ scripts/test_all.sh
 2. 修代码。
 3. `scripts/test_all.sh` 全过。
 4. 真机回归一次；若真机行为与测试模型不同，补测试模型，而不是只修代码。
+
+## OCR 噪声记录
+
+每次点开文章后会对比 OCR 卡片标题和 CDP 页面标题，写入：
+
+```text
+$WERSS_HOME/ocr_noise.jsonl
+```
+
+一行一个 JSON，包含 `kind`（`short_fragment` / `different` / `cdp_fragment`）、OCR 标题、CDP 标题、账号、mid/idx、卡片坐标。用于后续决定候选降级/过滤规则；当前**只记录，不改变抓取行为**。
