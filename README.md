@@ -744,3 +744,15 @@ web 层 `_plan_next` 只看 `hit_limit`，不管有没有进展都 20~50 分钟�
 - 测试：`tests/test_content.py` 7 个用例（标题清洗、旧库迁移、正文写入、RSS CDATA、旧标题回填正文）；
   原分组用例 9 个继续通过。
 
+
+## 单 APK（root，不需要 Termux）
+
+仓库新增 `apk/`：一个 root-only APK 包装，内置 Python 运行时、现有 `mobile/`/`werss/` 代码和 OCR 模型。
+首次启动解压到 APK 私有目录，以 root 运行 `python -m mobile.web`，WebView 打开本机界面；不再需要安装/打开 Termux。
+
+- 安装：`adb install -r dist/werss-0.2.0.apk`
+- 首次启动在 Magisk/KernelSU 给 `werss` root 权限，等待解压（约 327MB）
+- 默认端口 18765；若检测到 Termux 的旧 `werss.db`，首次会复制一份（不覆盖 APK 自己的库）
+- 构建说明和限制见 `apk/README.md`；构建脚本 `scripts/build_apk.sh`
+- 仍是 root + 微信 8.0.63 + 当前屏幕坐标；没有原生重写 OCR/导航，内部复用 Python 引擎
+- **不要和 Termux 版同时运行**；切换前先停 Termux 服务。APK 首次会复制旧库，之后两套数据各自独立

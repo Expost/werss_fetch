@@ -804,6 +804,18 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
 - 图片地址换成 qpic 的绝对 URL，阅读器是否带 Referer 取决于阅读器；必要时后续加图床代理。
 - 视频号/小程序卡片只保留页面里的链接/占位，不做下载。
 
+### 14.5.8 2026-12-01 单 APK（root，去掉 Termux 依赖）
+
+- 新增 `apk/`：Android 原生壳（Java）+ 内置 Python 3.14 运行时 + 现有 `mobile/`/`werss/` 代码 + OCR 模型。
+- 首次启动解压运行时到 `/data/data/com.expost.werss/files/`，以 root 启动 `python -m mobile.web`；
+  WebView 加载 `http://127.0.0.1:18765`，不需要 Termux。
+- `mobile/device.py` 修复：APK 的 `LD_LIBRARY_PATH/PYTHONHOME` 不再传给 `su -c` 的
+  `screencap/input/wm/dumpsys`，否则系统二进制会加载 Termux 库而失败。
+- 真机验证：APK 首次启动解压、WebView 显示、root 截图/点击、进入公众号、打开文章、CDP 取数均成功；
+  `测试` 抓到 1 篇，`立即抓取` 打开 3 篇、新增 0 篇、扫描完成。
+- 现状：APK 约 111MB，内置运行时解压约 327MB；默认端口 18765；默认关闭 GitHub 发布。
+- 仍需 root；文章列表/导航依赖微信 8.0.63 和 1080×2160 校准；APK 升级不会自动覆盖已有 app 代码。
+
 ### 14.6 运维速查
 
 | 要做的事 | 命令 / 入口 |

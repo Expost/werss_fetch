@@ -13,7 +13,7 @@ import re
 import subprocess
 from pathlib import Path
 
-PUBLISH_REPO = Path("/data/data/com.termux/files/home/wxrss")
+PUBLISH_REPO = Path(os.environ.get("WERSS_PUBLISH_REPO", "/data/data/com.termux/files/home/wxrss"))
 LAST_BUILD_RE = re.compile(rb"<lastBuildDate>.*?</lastBuildDate>\s*")
 
 

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import io
+import os
 import re
 import struct
 import subprocess
@@ -20,7 +21,12 @@ class LocalDevice:
 
     # ---------- 底层 ----------
     def sh(self, command: str, binary: bool = False, timeout: float = 40.0):
-        p = subprocess.run([self.su, "-c", command], capture_output=True, timeout=timeout)
+        # APK 内嵌 Python 会带 LD_LIBRARY_PATH/PYTHONHOME；不能让它传给 system/bin 的
+        # screencap/input/wm/dumpsys，否则系统二进制会加载 Termux 的 libc++/libpython 失败。
+        env = os.environ.copy()
+        for key in ("LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH"):
+            env.pop(key, None)
+        p = subprocess.run([self.su, "-c", command], capture_output=True, timeout=timeout, env=env)
         return p.stdout if binary else p.stdout.decode("utf-8", "replace")
 
     # 兼容 Adb 的接口

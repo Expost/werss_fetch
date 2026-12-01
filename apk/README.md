@@ -1,0 +1,50 @@
+# werss root APK（单 APK，不再需要 Termux）
+
+这是一个 **root-only** 的单 APK 包装：
+
+- APK 内置 Python 3.14 运行时（来自 Termux aarch64 包，已验证可脱离 Termux 前缀运行）
+- 首次启动把 `runtime/usr`、现有 `mobile/` + `werss/` 代码、OCR 模型解压到 APK 私有目录
+- 以 root 启动 `python -m mobile.web`，WebView 打开本机 `http://127.0.0.1:18765`
+- 不需要安装或打开 Termux；需要 Magisk/KernelSU 给 APK root 授权
+- 首次启动若检测到 `/data/data/com.termux/files/home/werss_app/werss.db`，会复制旧库（只在 APK 库不存在时）
+
+## 构建
+
+前提：JDK 17、Android SDK platform 29、build-tools 34。
+
+`apk/assets/bootstrap.tar.gz` 是打包资产，内容布局：
+
+```
+runtime/usr/...      # Python 运行时（bin/python3.14, lib/python3.14, 依赖 .so）
+app/mobile/...       # 本仓库 mobile/
+app/werss/...        # 本仓库 werss/
+app/models/...       # det.onnx / rec.onnx
+app/config.json      # 默认配置（发布默认关闭）
+```
+
+构建 APK：
+
+```bash
+scripts/build_apk.sh
+# 产物：apk/build/werss.apk
+```
+
+安装/启动：
+
+```bash
+adb install -r apk/build/werss.apk
+adb shell am start -n com.expost.werss/.MainActivity
+```
+
+首次启动会解压约 327MB 运行时，需等待；在 Magisk 里给 `werss` root 权限。
+之后 WebView 里就是现有配置/抓取 UI，抓取由 APK 内 root Python 完成。
+
+## 已知限制
+
+- **必须 root**：截图、input、XWeb 调试 socket、root 服务都依赖 Magisk/KernelSU。
+- **不要和 Termux 版同时运行**：两套服务会同时操作微信。切换前先停 Termux 的 00-werss 服务，只用 APK。
+- 端口固定 18765；抓取失败/重启后服务会重新拉起，但旧 Python 进程会在启动前被结束。
+- 内置运行时约 327MB，APK 约 111MB；首次解压占用约 350MB。
+- APK 升级不会自动重解压 `app/` 代码；升级后需要清数据（会丢 APK 自己的库）或后续加版本化 bootstrap。
+- 文章全文/标题/分组的逻辑与 Termux 版完全同一份；GitHub 自动发布在默认配置里关闭（APK 不内置 git/ssh）。
+- 微信版本/屏幕坐标仍是当前 8.0.63 + 1080×2160 校准；换微信版本仍需调整。

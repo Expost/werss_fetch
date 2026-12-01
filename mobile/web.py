@@ -29,7 +29,7 @@ from .device import LocalDevice
 from .publish import publish as publish_feed
 from .vision_local import LocalVision
 
-HOME = Path("/data/data/com.termux/files/home/werss_app")
+HOME = Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app"))
 CONFIG = HOME / "config.json"
 DB = HOME / "werss.db"
 RUNS = HOME / "runs.jsonl"
@@ -38,7 +38,7 @@ ALERT = HOME / "alert.json"
 FEED = HOME / "feed"
 UI = Path(__file__).parent / "ui.html"
 TZ = timezone(timedelta(hours=8))   # 手机上没有 tzdata，用固定时区
-PORT = 8765
+PORT = int(os.environ.get("WERSS_PORT", "8765"))
 
 SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
 SCHED_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")

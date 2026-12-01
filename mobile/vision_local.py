@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import random
 import time
+from pathlib import Path
 
 from werss import ocr_lite
 
@@ -27,7 +29,7 @@ class LocalVision:
         img = self.dev.screencap()
         self._last_image = img
         if save:
-            img.save(f"/data/data/com.termux/files/home/{save}.png")
+            img.save(str(Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app")) / f"{save}.png"))
         return img
 
     @staticmethod

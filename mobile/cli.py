@@ -8,10 +8,11 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
-HOME = Path("/data/data/com.termux/files/home/werss_app")
+HOME = Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app"))
 sys.path.insert(0, str(HOME))
 
 from werss import ocr_lite, rss, store          # noqa: E402
