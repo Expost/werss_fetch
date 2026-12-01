@@ -89,6 +89,13 @@
 <button class="primary" onclick="savePub()">保存发布设置</button>
 <div id="pstat" class="meta" style="margin:8px 2px 0"></div>
 
+<h2>抓取设置</h2>
+<label style="display:flex;align-items:center;gap:8px;margin:4px 2px 10px;color:#9aa4b2;font-size:13px">
+  <input id="full" type="checkbox" style="width:auto;margin:0"> 保存文章全文到 RSS（关闭后新文章不再存正文）
+</label>
+<button class="primary" onclick="saveSettings()">保存抓取设置</button>
+<div id="sstat" class="meta" style="margin:8px 2px 0"></div>
+
 <h2>抓取记录</h2>
 <div id="runs" class="card" style="padding:6px 12px"></div>
 
@@ -125,6 +132,7 @@ function refresh() {
     maybeToast(s);
     render();
     if (!loadPub._done) { loadPub._done = true; loadPub(); }
+    if (!loadSettings._done) { loadSettings._done = true; loadSettings(); }
   }).catch(function(){});
 }
 
@@ -275,11 +283,26 @@ function toggleRecs(slug) {
     .catch(function(){ openRecs[slug] = []; render(); });
 }
 
+function loadSettings() {
+  fetch("/api/settings").then(function(r){ return r.json(); }).then(function(p){
+    el("full").checked = !!p.fetch_full_text;
+    el("sstat").textContent = p.fetch_full_text ? "保存全文" : "只存标题/时间/链接";
+  }).catch(function(){});
+}
+
+function saveSettings() {
+  post("/api/settings", { fetch_full_text: el("full").checked }).then(function(r){
+    if (r.error) { alert(r.error); return; }
+    loadSettings();
+    alert("抓取设置已保存");
+  });
+}
+
 function loadPub() {
   fetch("/api/publish").then(function(r){ return r.json(); }).then(function(p){
     el("pu").value = p.url || "";
     el("pe").checked = !!p.enabled;
-    el("pstat").textContent = "模式 " + (p.mode || "git") +
+    el("pstat").textContent = "模式 " + (p.mode || "http") +
       " · " + (p.has_token ? "已保存 token" : "未保存 token");
   }).catch(function(){});
 }

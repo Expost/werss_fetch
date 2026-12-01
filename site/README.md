@@ -37,7 +37,6 @@ curl -X POST \
 ```json
 {
   "publish_enabled": true,
-  "publish_mode": "http",
   "publish_url": "https://<worker>.workers.dev/api/feeds",
   "publish_token": "和 UPLOAD_TOKEN 相同的随机串"
 }

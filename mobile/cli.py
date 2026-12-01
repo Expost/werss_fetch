@@ -11,6 +11,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
+import json
 
 HOME = Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app"))
 sys.path.insert(0, str(HOME))
@@ -61,12 +62,15 @@ def cmd_run(args):
     dev, v = boot()
     st = store.Store(str(HOME / "werss.db"))
     st.ensure_account(args.slug, args.name)
-    res = engine.run_account(dev, v, st, args.name, args.slug)
+    cfg_path = HOME / "config.json"
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.exists() else {}
+    full = bool(cfg.get("fetch_full_text", True))
+    res = engine.run_account(dev, v, st, args.name, args.slug, full_text=full)
     print("result:", res)
     arts = st.articles(args.slug, limit=50)
     out = HOME / "feed" / args.slug / "rss.xml"
     out.parent.mkdir(parents=True, exist_ok=True)
-    rss.write_feed(out, args.name, arts, max_items=50)
+    rss.write_feed(out, args.name, arts, max_items=50, include_content=full)
     publish_feed(args.name, out, print, slug=args.slug)
     print("feed:", out, len(arts), "items")
     return 0 if "error" not in res else 2

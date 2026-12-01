@@ -93,6 +93,13 @@ class RssContentTests(unittest.TestCase):
         self.assertIsNotNone(encoded)
         self.assertIn("如果你平时跟 AI 聊得比较多", encoded.text)
 
+    def test_content_can_be_disabled(self):
+        xml = rss.render("L先生说", [self._item()], max_items=5, include_content=False)
+        self.assertNotIn("content:encoded", xml)
+        root = ET.fromstring(xml)
+        item = root.find("./channel/item")
+        self.assertIsNone(item.find("{http://purl.org/rss/1.0/modules/content/}encoded"))
+
     def test_cdata_end_marker_is_safe(self):
         xml = rss.render("测试", [self._item(content_html="<p>a]]>b</p>")], max_items=5)
         root = ET.fromstring(xml)

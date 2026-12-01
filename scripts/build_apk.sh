@@ -17,7 +17,7 @@ javac -source 8 -target 8 -Xlint:-options -classpath "$JAR" \
 "$BT/d8" --lib "$JAR" --output "$APK/build/dex" $(find "$APK/build/classes" -name '*.class')
 "$BT/aapt2" link -o "$APK/build/base.apk" -I "$JAR" \
   --manifest "$APK/AndroidManifest.xml" -A "$APK/assets" \
-  --min-sdk-version 29 --target-sdk-version 29 --version-code 4 --version-name 0.4.0
+  --min-sdk-version 29 --target-sdk-version 29 --version-code 5 --version-name 0.5.0
 ( cd "$APK/build" && zip -q -j base.apk dex/classes.dex )
 "$BT/zipalign" -f 4 "$APK/build/base.apk" "$APK/build/aligned.apk"
 if [ ! -f "$APK/build/debug.keystore" ]; then

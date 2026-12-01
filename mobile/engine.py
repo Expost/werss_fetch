@@ -249,7 +249,7 @@ def back_to_profile(dev, timeout: float = 8.0, tries: int = 3, log=None, deadlin
 
 
 def run_account(dev, v, store, name: str, slug: str, log=None,
-                budget_sec: float = 720.0) -> dict:
+                budget_sec: float = 720.0, full_text: bool = True) -> dict:
     """按 update(mid) 从新到旧扫描，直到完整前缀/初始化 floor/列表底部。
 
     一次运行不按文章篇数截断；超时、通道异常、身份未确认都会保持 prefix 不变，
@@ -307,6 +307,10 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
     def _process(data: dict) -> None:
         nonlocal new, scan_max
         data["slug"] = slug
+        if not full_text:
+            # 标题已经用 content_text 清洗过；关闭全文时不落正文
+            data["content_html"] = ""
+            data["content_text"] = ""
         inserted = store.save(data)
         key = (data["mid"], data["idx"])
         scan_max = key if scan_max is None else max(scan_max, key)

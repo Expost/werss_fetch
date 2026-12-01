@@ -312,7 +312,8 @@ def worker_loop():
                 st.ensure_account(acc["slug"], acc["name"])
                 res = engine.run_account(dev, v, st, acc["name"], acc["slug"],
                                          log=job.add,
-                                         budget_sec=float(cfg.get("run_timeout_min", 12)) * 60)
+                                         budget_sec=float(cfg.get("run_timeout_min", 12)) * 60,
+                                         full_text=bool(cfg.get("fetch_full_text", True)))
                 job.result = res
                 _track_channel(acc, res)
                 if res.get("error"):
@@ -320,7 +321,7 @@ def worker_loop():
                 arts = st.articles(acc["slug"], limit=50)
                 out = FEED / acc["slug"] / "rss.xml"
                 out.parent.mkdir(parents=True, exist_ok=True)
-                rss.write_feed(out, acc["name"], arts, max_items=50)
+                rss.write_feed(out, acc["name"], arts, max_items=50, include_content=bool(cfg.get("fetch_full_text", True)))
                 if cfg.get("publish_enabled", True):
                     publish_feed(acc["name"], out, job.add, slug=acc["slug"], config=cfg)
                 job.summary = f"新增 {res.get('new', 0)} 篇 · 库内 {st.count(acc['slug'])} 篇"
@@ -580,11 +581,15 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/publish":
             cfg = load_cfg()
             self._json({
-                "mode": cfg.get("publish_mode", "git"),
+                "mode": "http",
                 "url": cfg.get("publish_url", ""),
                 "enabled": bool(cfg.get("publish_enabled", False)),
                 "has_token": bool(cfg.get("publish_token")),
             })
+            return
+        if u.path == "/api/settings":
+            cfg = load_cfg()
+            self._json({"fetch_full_text": bool(cfg.get("fetch_full_text", True))})
             return
         if u.path == "/api/job":
             jid = parse_qs(u.query).get("id", [""])[0]
@@ -668,12 +673,16 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 cfg = load_cfg()
                 cfg["publish_enabled"] = bool(data.get("enabled"))
-                cfg["publish_mode"] = "http"
                 cfg["publish_url"] = url
                 if token:
                     cfg["publish_token"] = token
                 save_cfg(cfg)
                 self._json({"ok": True, "has_token": bool(cfg.get("publish_token"))})
+            elif u.path == "/api/settings":
+                cfg = load_cfg()
+                cfg["fetch_full_text"] = bool(data.get("fetch_full_text"))
+                save_cfg(cfg)
+                self._json({"ok": True, "fetch_full_text": cfg["fetch_full_text"]})
             elif u.path == "/api/test":
                 name = (data.get("name") or "").strip()
                 if not name:

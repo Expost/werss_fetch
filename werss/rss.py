@@ -32,7 +32,7 @@ def _rfc822(ts: int | None) -> str:
 
 
 def render(account_name: str, articles: list[dict], link: str = "https://mp.weixin.qq.com/",
-           base_url: str = "", max_items: int = 50) -> str:
+           base_url: str = "", max_items: int = 50, include_content: bool = True) -> str:
     now = datetime.now(CST).strftime("%a, %d %b %Y %H:%M:%S +0800")
     out = [
         '<?xml version="1.0" encoding="UTF-8"?>',
@@ -65,11 +65,11 @@ def render(account_name: str, articles: list[dict], link: str = "https://mp.weix
             out.append(f"<author>{escape(a['author'])}</author>")
         out.append(f"<description>{escape(a.get('publish_text') or '')}</description>")
         content = _xml_safe(a.get("content_html") or "")
-        if not content and ("\n" in raw_title or "\\n" in raw_title or len(raw_title) > 100):
+        if include_content and not content and ("\n" in raw_title or "\\n" in raw_title or len(raw_title) > 100):
             # 旧库还没回填正文：标题本身就是被误存的正文，至少把这段放进 content
             body = raw_title.replace("\\n", "\n")
             content = "<p>" + escape(body).replace("\n", "<br/>") + "</p>"
-        if content:
+        if include_content and content:
             content = content.replace("]]>", "]]]]><![CDATA[>")
             out.append(f"<content:encoded><![CDATA[{content}]]></content:encoded>")
         out.append("</item>")
