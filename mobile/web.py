@@ -40,6 +40,7 @@ FEED = HOME / "feed"
 UI = Path(__file__).parent / "ui.html"
 TZ = timezone(timedelta(hours=8))   # 手机上没有 tzdata，用固定时区
 PORT = int(os.environ.get("WERSS_PORT", "8765"))
+STARTED = datetime.now(TZ).isoformat(timespec="seconds")
 
 SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
 SCHED_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -642,6 +643,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if u.path.startswith("/api/") and not self._admin_ok():
             self._json({"error": "forbidden"}, 403)
+            return
+        if u.path == "/api/health":
+            self._json({"ok": True, "pid": os.getpid(), "started": STARTED,
+                        "now": datetime.now(TZ).isoformat(timespec="seconds")})
             return
         if u.path == "/api/state":
             self._json(self.state())

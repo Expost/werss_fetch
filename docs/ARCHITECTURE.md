@@ -815,7 +815,9 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
   `测试` 抓到 1 篇，`立即抓取` 打开 3 篇、新增 0 篇、扫描完成。
 - 0.8.0 改成微信风格原生列表：右上角 ⋯ 菜单、账号右侧操作、文章列出发布时间/抓取时间/URL；
   账号支持多个每日抓取时间。抓取失败或微信调试通道失效时，Python 通过显式广播交给
-  `NotificationReceiver` 发高优先级通知；APK 不再常驻前台服务通知。
+  `NotificationReceiver` 发高优先级通知。前台服务常驻一条低优先级状态通知。
+- Java 侧增加 `/api/health` 健康检查和 supervisor：Python 退出或无响应时自动重启并通知；
+  抓取失败/调试异常仍由 Python 广播。
 - 现状：APK 约 106MB，内置运行时解压约 265MB；默认端口 18765；默认关闭 GitHub 发布。
 - 已去掉 `scipy`/`pip`，OCR 连通域改为纯 numpy；仍保留 `numpy`/`onnxruntime`/`PIL`/`pypinyin`。
 - 仍需 root；文章列表/导航依赖微信 8.0.63 和 1080×2160 校准；APK 升级不会自动覆盖已有 app 代码。

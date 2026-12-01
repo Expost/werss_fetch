@@ -11,13 +11,15 @@ APK="$ROOT/apk"
   exit 1
 }
 rm -rf "$APK/build"
-mkdir -p "$APK/build/classes" "$APK/build/dex"
-javac -source 8 -target 8 -Xlint:-options -classpath "$JAR" \
-  -d "$APK/build/classes" $(find "$APK/src" -name '*.java')
-"$BT/d8" --lib "$JAR" --output "$APK/build/dex" $(find "$APK/build/classes" -name '*.class')
+mkdir -p "$APK/build/classes" "$APK/build/dex" "$APK/build/gen"
+"$BT/aapt2" compile --dir "$APK/res" -o "$APK/build/res.zip"
 "$BT/aapt2" link -o "$APK/build/base.apk" -I "$JAR" \
-  --manifest "$APK/AndroidManifest.xml" -A "$APK/assets" \
+  --manifest "$APK/AndroidManifest.xml" -A "$APK/assets" -R "$APK/build/res.zip" \
+  --java "$APK/build/gen" \
   --min-sdk-version 29 --target-sdk-version 29 --version-code 8 --version-name 0.8.0
+javac -source 8 -target 8 -Xlint:-options -classpath "$JAR" \
+  -d "$APK/build/classes" $(find "$APK/src" "$APK/build/gen" -name '*.java')
+"$BT/d8" --lib "$JAR" --output "$APK/build/dex" $(find "$APK/build/classes" -name '*.class')
 ( cd "$APK/build" && zip -q -j base.apk dex/classes.dex )
 "$BT/zipalign" -f 4 "$APK/build/base.apk" "$APK/build/aligned.apk"
 KEYSTORE="${KEYSTORE:-$HOME/.android/debug.keystore}"

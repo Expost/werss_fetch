@@ -41,6 +41,10 @@ scripts/test_all.sh
 3. `scripts/test_all.sh` 全过。
 4. 真机回归一次；若真机行为与测试模型不同，补测试模型，而不是只修代码。
 
+## 健康检查与 supervisor
+
+`GET /api/health` 返回 `ok/pid/started/now`；APK 前台服务每 10 秒检查，连续 3 次失败后重启 Python，进程退出时也会自动重启并通知。
+
 ## 多时段排期
 
 `_schedule_times` 支持 `schedules: ["09:30","15:20"]` 和旧的逗号字符串；`tests/test_scheduler.py` 覆盖下一个时段选择。
