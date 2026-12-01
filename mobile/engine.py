@@ -51,6 +51,11 @@ def _recent_title(recent: list[tuple[int, str]], title: str) -> bool:
     return False
 
 
+def _is_more(text: str) -> bool:
+    t = (text or "").strip()
+    return (t.startswith("余下") and len(t) <= 8) or t in ("查看更多", "更多消息", "全部消息")
+
+
 def page_urls(dev) -> set:
     """点击前已有的文章页 URL 集合。用来判断"这次是不是真的开了新文章"。"""
     try:
@@ -295,6 +300,9 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
     scan_max = None
     cur_mid = None
     cur_idxs: set[int] = set()
+    cur_expected = 0
+    cur_backtracks = 0
+    cur_more_tapped = False
     cur_unresolved = False
     pre_unresolved = False
     first_mid_run = None
@@ -337,8 +345,12 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
         nonlocal prefix_mid, init_floor, groups_done, completed, first_mid_run
         if cur_mid is None:
             return True
-        if not complete:
-            log(f"  组 mid={cur_mid} 不完整（有文章未确认），prefix/floor 不变")
+        if not complete or (cur_expected and len(cur_idxs) < cur_expected):
+            if not complete:
+                log(f"  组 mid={cur_mid} 不完整（有文章未确认），prefix/floor 不变")
+            else:
+                log(f"  组 mid={cur_mid} 只看到 {len(cur_idxs)}/{cur_expected} 篇，"
+                    "疑似「余下」未展开，prefix/floor 不变")
             completed = False
             return True
         if initializing:
@@ -376,19 +388,16 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             break
         items = v.read()
 
-        more = next((it for it in items
-                     if it.text.strip().startswith("余下") and len(it.text.strip()) <= 8), None)
-        if more is not None and (more.text, more.cy) != last_more:
-            last_more = (more.text, more.cy)
-            log(f"展开「{more.text.strip()}」")
-            blocked_titles.clear()
-            v.tap_item(more)
-            time.sleep(1.4)
-            continue
+        more = next((it for it in items if _is_more(it.text)), None)
+        if more is not None:
+            # 只记录本组还有几篇，不急着点；当前屏上的卡片优先处理。
+            mm = re.match(r"余下(\d+)篇", more.text.strip())
+            if mm and cur_mid is not None:
+                cur_expected = max(cur_expected, 3 + int(mm.group(1)))
 
         screen_sig = getattr(v, "last_hash", lambda: b"")()
         cards = [c for c in profiles.parse(items, w, h)
-                 if c.title.strip() and c.x < w * 0.98
+                 if c.title.strip() and c.x < w * 0.80
                  and not (len(c.title.strip()) <= 2 and c.x < w * 0.5)
                  and not _pos_tried(tried_cards, screen_sig, c.y)
                  and _tkey(c.title) not in blocked_titles]
@@ -398,6 +407,25 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
         cands = normal_cards or suspect_cards
 
         if not cands:
+            # 当前屏没有可处理卡片时，才处理“余下/查看更多”。
+            if more is not None and (more.text, more.cy) != last_more:
+                last_more = (more.text, more.cy)
+                mt = more.text.strip()
+                if cur_mid is not None and cur_more_tapped and cur_expected and len(cur_idxs) < cur_expected and cur_backtracks < 4:
+                    # 当前组还没收齐；先往下找当前组剩余卡片，不展开下一组
+                    log("  当前组未收齐，先往下找当前组卡片，不展开下一组")
+                    v.scroll_list(h)
+                    cur_backtracks += 1
+                    last_more = None
+                    tried_cards.clear()
+                    time.sleep(random.uniform(0.5, 1.2))
+                    continue
+                log(f"展开「{mt}」")
+                v.tap_item(more)
+                time.sleep(1.4)
+                if cur_mid is not None:
+                    cur_more_tapped = True
+                continue
             last_more = None
             blank += 1
             before_hash = screen_sig
@@ -405,6 +433,14 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             time.sleep(0.5)
             after_hash = getattr(v, "screen_hash", lambda: b"")()
             if before_hash and after_hash and before_hash == after_hash:
+                if cur_expected and len(cur_idxs) < cur_expected and cur_backtracks < 2:
+                    log(f"  到列表底部但组只看到 {len(cur_idxs)}/{cur_expected} 篇，回滚找剩余")
+                    scroll_back(dev, w, h)
+                    cur_backtracks += 1
+                    last_more = None
+                    tried_cards.clear()
+                    time.sleep(random.uniform(0.6, 1.2))
+                    continue
                 log("  列表已经到底")
                 bottom = True
                 break
@@ -475,23 +511,42 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
         if cur_mid is None:
             cur_mid = data["mid"]
             cur_idxs = set()
+            cur_expected = 0
+            cur_backtracks = 0
+            cur_more_tapped = False
             cur_unresolved = pre_unresolved
             if first_mid_run is None:
                 first_mid_run = cur_mid
             log(f"  开始组 mid={cur_mid}")
         elif data["mid"] != cur_mid:
+            if cur_expected and len(cur_idxs) < cur_expected and cur_backtracks < 2:
+                log(f"  组 mid={cur_mid} 只看到 {len(cur_idxs)}/{cur_expected} 篇，回滚找剩余")
+                if not back_to_profile(dev, log=log, deadline=deadline):
+                    log("回不到公众号主页，结束本次（本轮不推进水位线）")
+                    break
+                scroll_back(dev, w, h)
+                cur_backtracks += 1
+                last_more = None
+                tried_cards.clear()
+                time.sleep(random.uniform(0.6, 1.2))
+                continue
             if _finish_group(not cur_unresolved):
                 if not back_to_profile(dev, log=log, deadline=deadline):
                     log("回不到公众号主页，结束本次（本轮不推进水位线）")
                 break
             cur_mid = data["mid"]
             cur_idxs = set()
+            cur_expected = 0
+            cur_backtracks = 0
+            cur_more_tapped = False
             cur_unresolved = False
             log(f"  开始组 mid={cur_mid}")
 
         key = (data["mid"], data["idx"])
         if key in seen_key:
             cur_idxs.add(data["idx"])
+            if card.title.strip():
+                blocked_titles.add(_tkey(card.title))
             log(f"  同一篇（mid={data['mid']}.{data['idx']}），跳过")
             if not back_to_profile(dev, log=log, deadline=deadline):
                 log("回不到公众号主页，结束本次（本轮不推进水位线）")
@@ -499,6 +554,8 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             continue
         seen_key.add(key)
         _process(data)
+        if data.get("title"):
+            blocked_titles.add(_tkey(data["title"]))
 
         if not back_to_profile(dev, log=log, deadline=deadline):
             log("回不到公众号主页，结束本次（本轮不推进水位线）")
@@ -506,7 +563,7 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
 
     # 列表到底：最后一组也要结算
     if bottom and not completed:
-        if cur_mid is not None and not cur_unresolved:
+        if cur_mid is not None and not cur_unresolved and (not cur_expected or len(cur_idxs) >= cur_expected):
             if initializing:
                 init_floor = cur_mid
                 prefix_mid = first_mid_run or cur_mid
@@ -569,8 +626,7 @@ def latest(dev, v, name: str, count: int = 3, log=None, budget_sec: float = 600.
             log(f"  到单次时长上限（{budget_sec / 60:.0f} 分钟），先收工")
             break
         items = v.read()
-        more = next((it for it in items
-                     if it.text.strip().startswith("余下") and len(it.text.strip()) <= 8), None)
+        more = next((it for it in items if _is_more(it.text)), None)
         if more is not None and (more.text, more.cy) != last_more:
             last_more = (more.text, more.cy)
             log(f"展开「{more.text.strip()}」")
@@ -579,7 +635,7 @@ def latest(dev, v, name: str, count: int = 3, log=None, budget_sec: float = 600.
             continue
         screen_sig = getattr(v, "last_hash", lambda: b"")()
         cards = [c for c in profiles.parse(items, w, h)
-                 if c.title.strip() and c.x < w * 0.98
+                 if c.title.strip() and c.x < w * 0.80
                  and not (len(c.title.strip()) <= 2 and c.x < w * 0.5)
                  and not _pos_tried(used_cards, screen_sig, c.y)]
         print(f"[card] {len(cards)} -> {[c.title[:12] for c in cards[:2]]}")

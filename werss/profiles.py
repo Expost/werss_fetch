@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from .ocr import Item
 
 DATE_RE = re.compile(r"^(今天|昨天|前天|\d{1,2}月\d{1,2}日|(周|星期|礼拜)[一二三四五六日天])$")
-META_RE = re.compile(r"^(阅读\s*[\d万+]+|赞\s*\d+|余下\d+篇|更多消息|全部消息)")
+META_RE = re.compile(r"^(阅读\s*[\d万+]+|赞\s*\d+|余下\d+篇|查看更多|更多消息|全部消息)")
 SECTION_RE = re.compile(r"^(作者精选|置顶|精选)$")
 
 
@@ -77,6 +77,12 @@ def parse(items: list[Item], width: int, height: int) -> list[Card]:
             flush(True); prev = it; continue
         if not in_timeline:
             prev = it; continue
+
+        # 右侧短文字通常是封面水印/栏目标签（AI+、INEWCAR、聊），不是卡片标题。
+        # 不 flush 当前标题缓冲，避免把“聊一聊：… / 游戏。”这种折行标题切断。
+        if it.cx > width * 0.80 and len(it.text.strip()) <= 12:
+            prev = it
+            continue
 
         # 同一张卡片标题折行：纵向紧邻且横向有重叠（标题可能居中，不能比左边界）
         if buf:
