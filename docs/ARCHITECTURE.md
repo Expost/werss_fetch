@@ -558,7 +558,7 @@ BOOT_COMPLETED 并执行了 `~/.termux/boot/00-werss.sh`（logcat：`Executed fi
 | 定时调度 | 完成 | 每号每天 1 次，±12min 抖动，14% 概率跳过当天，错过 >6h 顺延 |
 | 补跑 | 完成 | 不按篇数截断；一次扫到 prefix/floor/到底。只有超时/通道异常/返回失败才重试 |
 | 失败退避 | 完成 | 任务报错或“一张文章页都打不开” → 30 分钟重试，连续 3 次顺延到明天，UI 标红 |
-| 通道异常提醒 | 完成 | 连续点开拿不到文章页时：Web UI 顶部持久红色横幅（`alert.json`，通道恢复后自动消失）+ 三组振动/白灯闪；首次立即提醒、持续失效每 3 小时再提醒一次。Python/ADB 的 `cmd notification post` 不可用，APK 前台服务改用 NotificationManager 发通知 |
+| 通道异常提醒 | 完成 | 连续点开拿不到文章页时：Web UI 顶部持久红色横幅（`alert.json`，通道恢复后自动消失）+ 三组振动/白灯闪；首次立即提醒、持续失效每 3 小时再提醒一次。Python/ADB 的 `cmd notification post` 不可用，APK 改由 Python 显式广播给 NotificationReceiver 发通知 |
 | Web UI | 完成 | 增删改号、立即抓取、测试抓取、状态、抓取记录、已入库文章、日志 |
 | RSS 输出 | 完成 | /feed/<slug>.xml，局域网只读；带 `content:encoded` 全文 |
 | GitHub 发布 | 完成 | 每次抓完把 `feed/<slug>/rss.xml` 映射为 `<公众号名>.xml`，`pull --rebase` + commit + push 到 `Expost/wxrss`；无变化不提交；失败不影响抓取 |
@@ -652,7 +652,7 @@ BOOT_COMPLETED 并执行了 `~/.termux/boot/00-werss.sh`（logcat：`Executed fi
 - 通道异常提醒（`mobile/web.py` + `ui.html`）：`run_account` 返回 `page_fails>0 且 pages_ok==0` 时写入
   `alert.json`，Web UI 顶部显示持久红色横幅（含处理步骤），并振动三组 + 白灯闪；
   首次立即提醒，持续失效每 3 小时再提醒一次，任何一次成功打开文章页（含「测试」）后自动清除。
-  Python/ADB 的 `cmd notification post` 在这台 ROM 上不可用（NotificationService NPE），但 APK 内的前台服务可以直接用 NotificationManager 发通知；因此 Web 横幅保留，APK 额外发系统通知。
+  Python/ADB 的 `cmd notification post` 在这台 ROM 上不可用（NotificationService NPE），但 APK 内的 `NotificationReceiver` 可以直接用 NotificationManager 发通知；因此 Web 横幅保留，APK 额外发系统通知。
   另有 `tests/test_alert.py` 3 个用例；加上性能/视觉/严格模式用例，共 28 个（见 14.5.4）。
 
 **恢复记录（2026-11-29 22:28~22:37，已恢复）**：先用
@@ -813,8 +813,9 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
   `screencap/input/wm/dumpsys`，否则系统二进制会加载 Termux 库而失败。
 - 真机验证：APK 首次启动解压、原生界面显示、root 截图/点击、进入公众号、打开文章、CDP 取数均成功；
   `测试` 抓到 1 篇，`立即抓取` 打开 3 篇、新增 0 篇、扫描完成。
-- 0.8.0 改成微信风格原生列表：左上角 ⋯ 菜单、账号右侧操作、文章列出发布时间/抓取时间/URL；
-  前台服务轮询 `/api/state`，抓取失败或微信调试通道失效时发高优先级通知。
+- 0.8.0 改成微信风格原生列表：右上角 ⋯ 菜单、账号右侧操作、文章列出发布时间/抓取时间/URL；
+  账号支持多个每日抓取时间。抓取失败或微信调试通道失效时，Python 通过显式广播交给
+  `NotificationReceiver` 发高优先级通知；APK 不再常驻前台服务通知。
 - 现状：APK 约 106MB，内置运行时解压约 265MB；默认端口 18765；默认关闭 GitHub 发布。
 - 已去掉 `scipy`/`pip`，OCR 连通域改为纯 numpy；仍保留 `numpy`/`onnxruntime`/`PIL`/`pypinyin`。
 - 仍需 root；文章列表/导航依赖微信 8.0.63 和 1080×2160 校准；APK 升级不会自动覆盖已有 app 代码。

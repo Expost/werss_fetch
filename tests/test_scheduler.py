@@ -66,6 +66,35 @@ class SchedulerTests(unittest.TestCase):
             web.datetime, web.store.Store = old_dt, old_store
         self.assertTrue(due["when"].startswith("2026-12-01T13:10"))
 
+    def test_multiple_times_pick_next_slot(self):
+        class FakeDT(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls(2026, 12, 1, 10, 0, tzinfo=tz)
+
+        due = {}
+        class Store:
+            def __init__(self, path):
+                pass
+            def set_next_due(self, slug, when):
+                due["when"] = when
+
+        cfg = {"accounts": [{"name": "果壳", "slug": "guoke",
+                             "schedules": ["09:00", "13:10"]}],
+               "jitter_min": 0, "skip_day_prob": 0}
+        old_dt, old_store = web.datetime, web.store.Store
+        try:
+            web.datetime = FakeDT
+            web.store.Store = Store
+            web._schedule_next_future("guoke", cfg)
+        finally:
+            web.datetime, web.store.Store = old_dt, old_store
+        self.assertTrue(due["when"].startswith("2026-12-01T13:10"))
+
+    def test_schedule_times_parses_comma_string(self):
+        self.assertEqual(web._schedule_times({"schedule": "09:30, 15:20"}),
+                         ["09:30", "15:20"])
+
 
 if __name__ == "__main__":
     unittest.main()

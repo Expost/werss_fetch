@@ -20,25 +20,40 @@ import java.nio.charset.StandardCharsets;
 public class ScrapeService extends Service {
     static final int PORT = 18765;
     static final String ACTION_RESTART = "com.expost.werss.RESTART";
-    private static final String CHANNEL = "werss";
-    private NotificationMonitor monitor;
+    private static final String CHANNEL = "werss-boot";
     private Thread worker;
 
     @Override
     public void onCreate() {
         super.onCreate();
-        NotificationManager nm = getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL, "werss", NotificationManager.IMPORTANCE_LOW);
-            nm.createNotificationChannel(ch);
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null) {
+                NotificationChannel ch = new NotificationChannel(CHANNEL, "werss 启动",
+                        NotificationManager.IMPORTANCE_MIN);
+                ch.setShowBadge(false);
+                ch.setSound(null, null);
+                ch.enableVibration(false);
+                nm.createNotificationChannel(ch);
+            }
         }
-        monitor = new NotificationMonitor(this);
-        monitor.start();
+    }
+
+    private Notification bootNotification() {
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CHANNEL)
+                : new Notification.Builder(this);
+        return b.setContentTitle("werss")
+                .setContentText("正在启动抓取服务")
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setOngoing(false)
+                .setPriority(Notification.PRIORITY_MIN)
+                .build();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        startForeground(1, notification("werss 正在启动"));
+        startForeground(1, bootNotification());
         if (intent != null && ACTION_RESTART.equals(intent.getAction())) {
             new Thread(this::restartServer, "werss-restart").start();
             return START_STICKY;
@@ -46,6 +61,9 @@ public class ScrapeService extends Service {
         if (worker == null || !worker.isAlive()) {
             worker = new Thread(this::bootstrapAndRun, "werss-boot");
             worker.start();
+        } else {
+            // Activity 每次 resume 都会 startService；已有 worker 时立即撤掉临时前台通知。
+            stopForeground(STOP_FOREGROUND_REMOVE);
         }
         return START_STICKY;
     }
@@ -56,17 +74,6 @@ public class ScrapeService extends Service {
         try { Thread.sleep(800); } catch (InterruptedException ignored) {}
         worker = new Thread(this::bootstrapAndRun, "werss-boot");
         worker.start();
-    }
-
-    private Notification notification(String text) {
-        Notification.Builder b = Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(this, CHANNEL)
-                : new Notification.Builder(this);
-        return b.setContentTitle("werss")
-                .setContentText(text)
-                .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setOngoing(true)
-                .build();
     }
 
     private void status(String msg) {
@@ -123,9 +130,11 @@ public class ScrapeService extends Service {
                     + " PATH=/sbin:/system/bin:/system/xbin"
                     + " '" + py + "' -m mobile.web >> '" + home + "/web.log' 2>&1";
             status("服务运行中（端口 " + PORT + "）");
-            startForeground(1, notification("werss 抓取服务运行中"));
             Process p = new ProcessBuilder(suPath(), "-c", cmd)
                     .redirectErrorStream(true).start();
+            // 启动完成后立即退出前台，避免常驻通知；Python 以 root 进程继续运行，
+            // 失败/调试异常通过 am broadcast 交给 NotificationReceiver。
+            stopForeground(STOP_FOREGROUND_REMOVE);
             try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
                 String line;
                 while ((line = br.readLine()) != null) {
@@ -209,12 +218,6 @@ public class ScrapeService extends Service {
         }
         r.out = sb.toString();
         return r;
-    }
-
-    @Override
-    public void onDestroy() {
-        if (monitor != null) monitor.stop();
-        super.onDestroy();
     }
 
     @Override

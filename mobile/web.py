@@ -14,6 +14,7 @@ import queue
 import random
 import re
 import socket
+import subprocess
 import threading
 import time
 import traceback
@@ -72,6 +73,24 @@ def log(msg: str) -> None:
         LOG_LINES.append(line)
         del LOG_LINES[:-400]
     print(line, flush=True)
+
+
+def _android_notify(title: str, text: str, nid: int = 2001) -> None:
+    """通过广播交给 APK 的 NotificationReceiver 发系统通知。
+
+    Python 进程本身在 APK 里，可以调用 /system/bin/am；这样不需要 Java
+    前台服务常驻，也就没有那条无法划掉的“抓取服务运行中”通知。
+    """
+    try:
+        subprocess.run([
+            "/system/bin/am", "broadcast", "-n", "com.expost.werss/.NotificationReceiver",
+            "-a", "com.expost.werss.NOTIFY",
+            "--ei", "id", str(nid),
+            "--es", "title", str(title)[:120],
+            "--es", "text", str(text)[:1000],
+        ], capture_output=True, timeout=5)
+    except Exception:
+        pass
 
 
 def load_cfg() -> dict:
@@ -230,6 +249,7 @@ def _set_alert(acc: dict, res: dict) -> None:
     })
     if cue:
         log(f"⚠ 抓取通道异常：{msg}（在微信里打开 debugxweb.qq.com/?inspector=true）")
+        _android_notify("微信调试未开启", msg + "。在微信打开 debugxweb.qq.com/?inspector=true 后重试。", 2001)
         threading.Thread(target=_alert_cue, daemon=True).start()
 
 
@@ -379,6 +399,9 @@ def worker_loop():
             try:
                 _append_run(job)
                 _cue(job.state == "完成")
+                if job.state == "失败" and not _load_alert():
+                    _android_notify("抓取失败 · " + job.title,
+                                    job.summary or "抓取任务失败", 2002)
             except Exception:
                 pass
             CUR = None
@@ -395,13 +418,39 @@ def submit(kind: str, title: str, **params) -> Job:
 
 
 # ---------------- 调度 ----------------
-def _plan_for(acc: dict, day, cfg: dict) -> tuple[datetime, bool]:
+def _schedule_times(acc: dict) -> list[str]:
+    """账号计划时间；新格式 schedules 列表，兼容旧的单个 schedule 字符串。"""
+    raw = acc.get("schedules")
+    if not isinstance(raw, list) or not raw:
+        raw = str(acc.get("schedule") or "09:30")
+    vals = raw if isinstance(raw, list) else re.split(r"[,，/\s]+", str(raw))
+    out = []
+    for v in vals:
+        v = str(v).strip()
+        if SCHED_RE.fullmatch(v) and v not in out:
+            out.append(v)
+    return sorted(out) or ["09:30"]
+
+
+def _plan_slots(acc: dict, day, cfg: dict) -> list[tuple[datetime, bool]]:
+    """一天内每个计划时间一个 (时间, 当天是否跳过)。"""
     seed = hashlib.md5(f"{acc['slug']}|{day.isoformat()}".encode()).hexdigest()
     rng = random.Random(int(seed[:12], 16))
     skip = rng.random() < cfg.get("skip_day_prob", 0.14)
-    hh, mm = acc["schedule"].split(":")
-    base = datetime.combine(day, datetime.min.time(), tzinfo=TZ).replace(hour=int(hh), minute=int(mm))
-    return base + timedelta(minutes=rng.uniform(-cfg.get("jitter_min", 12), cfg.get("jitter_min", 12))), skip
+    slots = []
+    for t in _schedule_times(acc):
+        hh, mm = t.split(":")
+        base = datetime.combine(day, datetime.min.time(), tzinfo=TZ).replace(
+            hour=int(hh), minute=int(mm))
+        seed2 = hashlib.md5(f"{acc['slug']}|{day.isoformat()}|{t}".encode()).hexdigest()
+        jrng = random.Random(int(seed2[:12], 16))
+        slots.append((base + timedelta(minutes=jrng.uniform(
+            -cfg.get("jitter_min", 12), cfg.get("jitter_min", 12))), skip))
+    return slots
+
+
+def _plan_for(acc: dict, day, cfg: dict) -> tuple[datetime, bool]:
+    return _plan_slots(acc, day, cfg)[0]
 
 
 def _schedule_next_day(slug: str, cfg: dict, days: int = 1) -> None:
@@ -414,10 +463,10 @@ def _schedule_next_day(slug: str, cfg: dict, days: int = 1) -> None:
         return
     day = now.date() + timedelta(days=days)
     for _ in range(14):
-        when, skip = _plan_for(acc, day, cfg)
-        if not skip:
-            st.set_next_due(slug, when.isoformat())
-            return
+        for when, skip in _plan_slots(acc, day, cfg):
+            if not skip:
+                st.set_next_due(slug, when.isoformat())
+                return
         day += timedelta(days=1)
     st.set_next_due(slug, (now + timedelta(days=days)).isoformat())
 
@@ -431,10 +480,10 @@ def _schedule_next_future(slug: str, cfg: dict) -> None:
     now = datetime.now(TZ)
     day = now.date()
     for _ in range(14):
-        when, skip = _plan_for(acc, day, cfg)
-        if not skip and when > now:
-            st.set_next_due(slug, when.isoformat())
-            return
+        for when, skip in _plan_slots(acc, day, cfg):
+            if not skip and when > now:
+                st.set_next_due(slug, when.isoformat())
+                return
         day += timedelta(days=1)
     st.set_next_due(slug, (now + timedelta(days=1)).isoformat())
 
@@ -510,11 +559,15 @@ def scheduler_loop():
                 nd = st.next_due(acc["slug"])
                 if not nd:
                     day = now.date()
+                    found = False
                     for _ in range(14):
-                        when, skip = _plan_for(acc, day, cfg)
-                        # 错过太久就不补，顺延到明天，避免启动瞬间连跑好几个号
-                        if not skip and when > now - timedelta(hours=6):
-                            st.set_next_due(acc["slug"], when.isoformat())
+                        for when, skip in _plan_slots(acc, day, cfg):
+                            # 错过太久就不补，顺延到明天，避免启动瞬间连跑好几个号
+                            if not skip and when > now - timedelta(hours=6):
+                                st.set_next_due(acc["slug"], when.isoformat())
+                                found = True
+                                break
+                        if found:
                             break
                         day += timedelta(days=1)
                     continue
@@ -731,8 +784,11 @@ class Handler(BaseHTTPRequestHandler):
         for a in cfg["accounts"]:
             st.ensure_account(a["slug"], a["name"])
             nd = st.next_due(a["slug"])
+            schedules = _schedule_times(a)
             rows.append({
                 **a,
+                "schedule": " / ".join(schedules),
+                "schedules": schedules,
                 "next_due": nd,
                 "count": st.count(a["slug"]),
                 "watermark": list(st.watermark(a["slug"])),
@@ -780,6 +836,27 @@ class Handler(BaseHTTPRequestHandler):
             })
         return {"slug": slug, "count": len(out), "articles": out}
 
+    def _schedules_from_data(self, data, default):
+        raw = data.get("schedules")
+        if raw is None:
+            raw = data.get("schedule", default)
+        if isinstance(raw, list):
+            vals = raw
+        else:
+            vals = re.split(r"[,，/\s]+", str(raw or ""))
+        out = []
+        for v in vals:
+            v = str(v).strip()
+            if not v:
+                continue
+            if not SCHED_RE.fullmatch(v):
+                return None, "时间格式应为 HH:MM（00:00~23:59）"
+            if v not in out:
+                out.append(v)
+        if not out:
+            return None, "至少设置一个抓取时间"
+        return sorted(out), None
+
     def accounts_action(self, data):
         cfg = load_cfg()
         act = data.get("action")
@@ -787,18 +864,19 @@ class Handler(BaseHTTPRequestHandler):
         if act == "add":
             name = (data.get("name") or "").strip()
             slug = (data.get("slug") or "").strip()
-            schedule = (data.get("schedule") or "09:30").strip()
+            schedules, err = self._schedules_from_data(data, ["09:30"])
             if not name or not slug:
                 return {"error": "名称和 slug 必填"}
+            if err:
+                return {"error": err}
             if not SLUG_RE.fullmatch(slug):
                 return {"error": "slug 只能包含字母数字下划线短横线，且不超过 32 字符"}
-            if not SCHED_RE.fullmatch(schedule):
-                return {"error": "时间格式应为 HH:MM（00:00~23:59）"}
             if any(a["slug"] == slug for a in accs):
                 return {"error": "slug 重复"}
             if any(a["name"] == name for a in accs):
                 return {"error": "名称重复"}
-            accs.append({"name": name, "slug": slug, "schedule": schedule})
+            accs.append({"name": name, "slug": slug,
+                         "schedule": schedules[0], "schedules": schedules})
             # 新加的号先排到下一个计划时间，不要立刻触发
             _schedule_next_future(slug, cfg)
         elif act == "del":
@@ -810,15 +888,16 @@ class Handler(BaseHTTPRequestHandler):
             if not app:
                 return {"error": "账号不存在"}
             new_name = (data.get("name", app["name"]) or "").strip()
-            new_sched = (data.get("schedule", app["schedule"]) or "").strip()
+            schedules, err = self._schedules_from_data(data, _schedule_times(app))
             if not new_name or len(new_name) > 64:
                 return {"error": "名称为空或过长"}
-            if not SCHED_RE.fullmatch(new_sched):
-                return {"error": "时间格式应为 HH:MM（00:00~23:59）"}
+            if err:
+                return {"error": err}
             if any(a["name"] == new_name and a is not app for a in accs):
                 return {"error": "名称重复"}
-            changed_schedule = new_sched != app["schedule"]
-            app["schedule"] = new_sched
+            changed_schedule = schedules != _schedule_times(app)
+            app["schedule"] = schedules[0]
+            app["schedules"] = schedules
             app["name"] = new_name
             if changed_schedule:
                 _schedule_next_future(slug, cfg)

@@ -48,7 +48,6 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 26) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
         getWindow().getDecorView().setSystemUiVisibility(flags);
         build();
-        startService(new Intent(this, ScrapeService.class));
         askNotificationPermission();
         ui.post(poll);
     }
@@ -56,6 +55,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        startScrapeService(new Intent(this, ScrapeService.class));
         refresh();
     }
 
@@ -64,6 +64,11 @@ public class MainActivity extends Activity {
         alive = false;
         ui.removeCallbacksAndMessages(null);
         super.onDestroy();
+    }
+
+    private void startScrapeService(Intent i) {
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
+        else startService(i);
     }
 
     private void askNotificationPermission() {
@@ -80,21 +85,22 @@ public class MainActivity extends Activity {
 
         LinearLayout top = Ui.horizontal(this);
         top.setBackgroundColor(Ui.BAR);
-        top.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 14), 0);
+        top.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 4), 0);
         top.setMinimumHeight(Ui.dp(this, 56));
-
-        TextView menu = Ui.text(this, "⋯", 27, Ui.TEXT, false);
-        menu.setGravity(Gravity.CENTER);
-        menu.setOnClickListener(this::showMenu);
-        top.addView(menu, Ui.lp(Ui.dp(this, 48), Ui.dp(this, 56)));
 
         TextView title = Ui.text(this, "公众号抓取", 18, Ui.TEXT, true);
         title.setGravity(Gravity.CENTER_VERTICAL);
-        title.setPadding(Ui.dp(this, 4), 0, 0, 0);
         top.addView(title, Ui.lp(0, Ui.dp(this, 56), 1));
 
         queueView = Ui.text(this, "队列 0", 12, Ui.MUTED, false);
         top.addView(queueView);
+
+        TextView menu = Ui.text(this, "⋯", 27, Ui.TEXT, false);
+        menu.setGravity(Gravity.CENTER);
+        menu.setOnClickListener(this::showMenu);
+        LinearLayout.LayoutParams mlp = Ui.lp(Ui.dp(this, 48), Ui.dp(this, 56));
+        mlp.leftMargin = Ui.dp(this, 6);
+        top.addView(menu, mlp);
         root.addView(top);
         addBorder(root);
 
@@ -254,7 +260,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton("重启", (d, w) -> {
                     Intent i = new Intent(this, ScrapeService.class);
                     i.setAction(ScrapeService.ACTION_RESTART);
-                    startService(i);
+                    startScrapeService(i);
                     statusView.setText("正在重启服务...");
                     toast("正在重启");
                 })
@@ -311,6 +317,15 @@ public class MainActivity extends Activity {
         startActivity(i);
     }
 
+    private void openEdit(JSONObject a) {
+        Intent i = new Intent(this, AddAccountActivity.class);
+        i.putExtra("edit", true);
+        i.putExtra("name", a.optString("name"));
+        i.putExtra("slug", a.optString("slug"));
+        i.putExtra("schedules", a.optString("schedule"));
+        startActivity(i);
+    }
+
     private void openUrl(String s) {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(s)));
@@ -360,6 +375,7 @@ public class MainActivity extends Activity {
         public View getView(int position, View convertView, ViewGroup parent) {
             JSONObject a = data.optJSONObject(position);
             if (a == null) a = new JSONObject();
+            final JSONObject account = a;
             String name = a.optString("name");
             String slug = a.optString("slug");
             int fails = a.optInt("fails", 0);
@@ -397,9 +413,11 @@ public class MainActivity extends Activity {
             mid.addView(nameRow);
 
             String next = fmtTime(a.optString("next_due", ""));
-            if (next.isEmpty()) next = "未排期";
+            if (next.isEmpty() || "null".equals(next)) next = "未排期";
+            String sched = a.optString("schedule", "");
             TextView meta = Ui.text(MainActivity.this,
-                    "下次 " + next + " · 已存 " + a.optInt("count", 0) + " 篇",
+                    "抓取 " + (sched.isEmpty() ? "未设置" : sched)
+                            + " · 下次 " + next + " · 已存 " + a.optInt("count", 0) + " 篇",
                     12, Ui.MUTED, false);
             meta.setMaxLines(2);
             meta.setPadding(0, Ui.dp(MainActivity.this, 4), 0, 0);
@@ -414,6 +432,7 @@ public class MainActivity extends Activity {
                     Ui.action(MainActivity.this, "记录", Ui.LINK, v -> openArticles(slug, name)),
                     Ui.action(MainActivity.this, "删除", Ui.DANGER, v -> deleteAccount(slug, name))));
             row.addView(actions, Ui.lp(Ui.dp(MainActivity.this, 116), Ui.dp(MainActivity.this, 70)));
+            row.setOnClickListener(v -> openEdit(account));
             return row;
         }
 

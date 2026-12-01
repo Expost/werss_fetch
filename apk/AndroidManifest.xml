@@ -26,6 +26,13 @@
         <activity android:name=".SettingsActivity" android:exported="false" />
         <activity android:name=".LogsActivity" android:exported="false" />
         <activity android:name=".ArticlesActivity" android:exported="false" />
+        <receiver
+            android:name=".NotificationReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.expost.werss.NOTIFY" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".ScrapeService"
             android:exported="false"
