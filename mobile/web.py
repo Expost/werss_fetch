@@ -445,7 +445,9 @@ def _plan_next(slug: str, cfg: dict, res: dict | None = None):
         nxt = datetime.now(TZ) + timedelta(minutes=random.randint(20, 50))
         store.Store(str(DB)).set_next_due(slug, nxt.isoformat())
         return
-    _schedule_next_day(slug, cfg)
+    # 完成一轮后不要直接跳到明天：如果是手动/提前跑，今天计划时间还没到，
+    # 仍应保留今天的计划；否则当天后续更新会被跳过，直到明天甚至跳过日之后。
+    _schedule_next_future(slug, cfg)
 
 
 def _stall_backoff(acc: dict, cfg: dict) -> str:

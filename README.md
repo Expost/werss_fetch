@@ -752,7 +752,7 @@ web 层 `_plan_next` 只看 `hit_limit`，不管有没有进展都 20~50 分钟�
 
 当前体积约 103MB；已去掉 scipy/pip，并改用纯 numpy 连通域。要再明显缩小必须原生重写 OCR/导航/UI（目标约 40MB）。
 
-- 安装：`adb install -r dist/werss-0.5.0.apk`
+- 安装：`adb install -r dist/werss-0.6.0.apk`
 - 首次启动在 Magisk/KernelSU 给 `werss` root 权限，等待解压（约 327MB）
 - 默认端口 18765；若检测到 Termux 的旧 `werss.db`，首次会复制一份（不覆盖 APK 自己的库）
 - Web UI 增加「发布到网站」：填 Worker 的 `publish_url` 和 token；只走 Cloudflare，不再有 git
