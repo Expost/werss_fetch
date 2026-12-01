@@ -1,0 +1,206 @@
+package com.expost.werss;
+
+import android.app.Activity;
+import android.graphics.Color;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.InputType;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+
+public class SettingsActivity extends Activity {
+    private LinearLayout root;
+    private CheckBox fullText;
+    private EditText pubUrl;
+    private EditText pubToken;
+    private CheckBox pubEnabled;
+    private TextView fullStatus;
+    private TextView pubStatus;
+    private boolean loaded = false;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().setStatusBarColor(Ui.BAR);
+        getWindow().setNavigationBarColor(Color.WHITE);
+        int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if (Build.VERSION.SDK_INT >= 26) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        getWindow().getDecorView().setSystemUiVisibility(flags);
+        build();
+        load();
+    }
+
+    private void build() {
+        root = Ui.vertical(this);
+        root.setBackgroundColor(Ui.BG);
+        root.addView(Ui.topBar(this, "设置", "‹", v -> finish(), null));
+        addBorder();
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout body = Ui.vertical(this);
+        body.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 28));
+        scroll.addView(body);
+
+        body.addView(section("抓取"));
+        LinearLayout group1 = group();
+        fullText = Ui.check(this, "保存文章全文到 RSS");
+        group1.addView(fullText);
+        TextView hint = Ui.text(this, "关闭后新文章只保存标题/时间/链接，RSS 不再输出正文。",
+                12, Ui.MUTED, false);
+        hint.setPadding(0, 0, 0, Ui.dp(this, 8));
+        group1.addView(hint);
+        fullStatus = Ui.text(this, "只存标题/时间/链接", 12, Ui.MUTED, false);
+        group1.addView(fullStatus);
+        group1.addView(Ui.button(this, "保存抓取设置", Ui.PRIMARY, Color.WHITE,
+                        v -> saveFull()),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+        body.addView(group1, bodyLp());
+
+        body.addView(section("发布到网站"));
+        LinearLayout group2 = group();
+        group2.addView(label("Worker 地址"));
+        pubUrl = Ui.input(this, "https://你的-worker.workers.dev/api/feeds", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        pubUrl.setBackground(Ui.bordered(this, Ui.SURFACE, Ui.LINE, 8));
+        group2.addView(pubUrl, fieldLp());
+        group2.addView(label("上传 token"));
+        pubToken = Ui.input(this, "留空则不修改", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        pubToken.setBackground(Ui.bordered(this, Ui.SURFACE, Ui.LINE, 8));
+        group2.addView(pubToken, fieldLp());
+        pubEnabled = Ui.check(this, "启用发布");
+        group2.addView(pubEnabled);
+        pubStatus = Ui.text(this, "", 12, Ui.MUTED, false);
+        pubStatus.setPadding(0, 0, 0, Ui.dp(this, 8));
+        group2.addView(pubStatus);
+        group2.addView(Ui.button(this, "保存发布设置", Ui.PRIMARY, Color.WHITE,
+                        v -> savePublish()),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+        body.addView(group2, bodyLp());
+
+        root.addView(scroll, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        setContentView(root);
+    }
+
+    private LinearLayout group() {
+        LinearLayout g = Ui.vertical(this);
+        g.setBackgroundColor(Color.WHITE);
+        g.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 14));
+        return g;
+    }
+
+    private LinearLayout.LayoutParams bodyLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = Ui.dp(this, 20);
+        return lp;
+    }
+
+    private LinearLayout.LayoutParams fieldLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = Ui.dp(this, 10);
+        return lp;
+    }
+
+    private TextView section(String s) {
+        TextView t = Ui.text(this, s, 12, Ui.MUTED, false);
+        t.setPadding(Ui.dp(this, 2), Ui.dp(this, 14), 0, Ui.dp(this, 7));
+        return t;
+    }
+
+    private TextView label(String s) {
+        TextView t = Ui.text(this, s, 13, Ui.MUTED, false);
+        t.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 5));
+        return t;
+    }
+
+    private void addBorder() {
+        View v = new View(this);
+        v.setBackgroundColor(Ui.LINE);
+        root.addView(v, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 1)));
+    }
+
+    private void load() {
+        new Thread(() -> {
+            JSONObject settings = null;
+            JSONObject pub = null;
+            try {
+                settings = Api.get("/api/settings");
+                pub = Api.get("/api/publish");
+            } catch (Exception ignored) {
+            }
+            final JSONObject fs = settings;
+            final JSONObject fp = pub;
+            runOnUiThread(() -> {
+                if (fs != null) {
+                    fullText.setChecked(fs.optBoolean("fetch_full_text", true));
+                    fullStatus.setText(fullText.isChecked() ? "保存全文" : "只存标题/时间/链接");
+                }
+                if (fp != null) {
+                    pubUrl.setText(fp.optString("url", ""));
+                    pubEnabled.setChecked(fp.optBoolean("enabled", false));
+                    pubStatus.setText("模式 " + fp.optString("mode", "http") + " · "
+                            + (fp.optBoolean("has_token", false) ? "已保存 token" : "未保存 token"));
+                }
+                loaded = true;
+            });
+        }).start();
+    }
+
+    private void saveFull() {
+        boolean full = fullText.isChecked();
+        new Thread(() -> {
+            try {
+                JSONObject r = Api.post("/api/settings",
+                        new JSONObject().put("fetch_full_text", full));
+                runOnUiThread(() -> {
+                    fullStatus.setText(full ? "保存全文" : "只存标题/时间/链接");
+                    if (r.has("error")) {
+                        Toast.makeText(this, r.optString("error"), Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(this, "抓取设置已保存", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "保存失败：" + e.getMessage(),
+                        Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    private void savePublish() {
+        String url = pubUrl.getText().toString().trim();
+        String token = pubToken.getText().toString().trim();
+        boolean enabled = pubEnabled.isChecked();
+        new Thread(() -> {
+            try {
+                JSONObject r = Api.post("/api/publish", new JSONObject()
+                        .put("url", url).put("token", token).put("enabled", enabled));
+                runOnUiThread(() -> {
+                    if (r.has("error")) {
+                        Toast.makeText(this, r.optString("error"), Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    pubToken.setText("");
+                    Toast.makeText(this, "发布设置已保存", Toast.LENGTH_SHORT).show();
+                    load();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "保存失败：" + e.getMessage(),
+                        Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+}

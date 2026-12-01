@@ -21,6 +21,7 @@ public class ScrapeService extends Service {
     static final int PORT = 18765;
     static final String ACTION_RESTART = "com.expost.werss.RESTART";
     private static final String CHANNEL = "werss";
+    private NotificationMonitor monitor;
     private Thread worker;
 
     @Override
@@ -31,6 +32,8 @@ public class ScrapeService extends Service {
             NotificationChannel ch = new NotificationChannel(CHANNEL, "werss", NotificationManager.IMPORTANCE_LOW);
             nm.createNotificationChannel(ch);
         }
+        monitor = new NotificationMonitor(this);
+        monitor.start();
     }
 
     @Override
@@ -120,6 +123,7 @@ public class ScrapeService extends Service {
                     + " PATH=/sbin:/system/bin:/system/xbin"
                     + " '" + py + "' -m mobile.web >> '" + home + "/web.log' 2>&1";
             status("服务运行中（端口 " + PORT + "）");
+            startForeground(1, notification("werss 抓取服务运行中"));
             Process p = new ProcessBuilder(suPath(), "-c", cmd)
                     .redirectErrorStream(true).start();
             try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
@@ -205,6 +209,12 @@ public class ScrapeService extends Service {
         }
         r.out = sb.toString();
         return r;
+    }
+
+    @Override
+    public void onDestroy() {
+        if (monitor != null) monitor.stop();
+        super.onDestroy();
     }
 
     @Override

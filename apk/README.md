@@ -5,6 +5,8 @@
 - APK 内置 Python 3.14 运行时（来自 Termux aarch64 包，已验证可脱离 Termux 前缀运行）
 - 首次启动把 `runtime/usr`、现有 `mobile/` + `werss/` 代码、OCR 模型解压到 APK 私有目录
 - 以 root 启动 `python -m mobile.web`，原生 Android 界面通过本机 `http://127.0.0.1:18765` 管理抓取
+- 原生界面是微信风格浅色列表：账号操作在右、左上角 ⋯ 下拉菜单；不再加载 WebView
+- 抓取失败/微信调试通道失效时，前台服务轮询 `/api/state` 发高优先级系统通知
 - 不需要安装或打开 Termux；需要 Magisk/KernelSU 给 APK root 授权
 - 首次启动若检测到 `/data/data/com.termux/files/home/werss_app/werss.db`，会复制旧库（只在 APK 库不存在时）
 
@@ -47,7 +49,8 @@ adb shell am start -n com.expost.werss/.MainActivity
 - **必须 root**：截图、input、XWeb 调试 socket、root 服务都依赖 Magisk/KernelSU。
 - **不要和 Termux 版同时运行**：两套服务会同时操作微信。切换前先停 Termux 的 00-werss 服务，只用 APK。
 - 端口固定 18765；抓取失败/重启后服务会重新拉起，但旧 Python 进程会在启动前被结束。
-- 内置运行时约 265MB，APK 约 103MB（0.7.0）；首次解压占用约 280MB。已去掉 scipy/pip，OCR 连通域改为纯 numpy。
+- 通知权限：Android 13+ 需要允许「通知」；APK 首次启动会请求，拒绝后可在系统设置里重新打开。
+- 内置运行时约 265MB，APK 约 106MB（0.8.0）；首次解压占用约 280MB。已去掉 scipy/pip，OCR 连通域改为纯 numpy。
 - APK 升级不会自动重解压 `app/` 代码；升级后需要清数据（会丢 APK 自己的库）或后续加版本化 bootstrap。
 - 文章全文/标题/分组的逻辑与 Termux 版完全同一份；发布只走 Cloudflare Worker HTTP，不再有 git，不内置 git/ssh。
 - 微信版本/屏幕坐标仍是当前 8.0.63 + 1080×2160 校准；换微信版本仍需调整。

@@ -41,6 +41,10 @@ scripts/test_all.sh
 3. `scripts/test_all.sh` 全过。
 4. 真机回归一次；若真机行为与测试模型不同，补测试模型，而不是只修代码。
 
+## 文章抓取时间
+
+`/api/articles` 返回 `fetched_at`，由数据库 `created_at`（UTC）转成东八区展示；对应测试 `tests/test_articles_time.py`。
+
 ## OCR 噪声记录
 
 每次点开文章后会对比 OCR 卡片标题和 CDP 页面标题，写入：

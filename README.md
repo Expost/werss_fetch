@@ -581,7 +581,7 @@ web 层 `_plan_next` 只看 `hit_limit`，不管有没有进展都 20~50 分钟�
 4. 回归测试从 10 个加到 12 个。
 5. **通道失效提醒**：连续点开拿不到文章页时，Web UI 顶部出现持久红色横幅（`alert.json`，
    含重开 inspector 的步骤），同时振动三组 + 白灯闪；首次立即提醒，持续失效每 3 小时再提醒一次；
-   任何一次成功打开文章页后自动消失。这台 ROM 发不出系统通知，只能用「横幅 + 声光」。
+   任何一次成功打开文章页后自动消失。Python 侧不直接发系统通知；APK 前台服务会轮询状态，用 Android NotificationManager 发通知。
    另有 3 个提醒逻辑用例，测试合计 28 个（18 水位线/严格模式 + 3 提醒 + 7 性能/视觉，见第十七轮）。
 
 
@@ -751,11 +751,13 @@ web 层 `_plan_next` 只看 `hit_limit`，不管有没有进展都 20~50 分钟�
 仓库新增 `apk/`：一个 root-only APK 包装，内置 Python 运行时、现有 `mobile/`/`werss/` 代码和 OCR 模型。
 首次启动解压到 APK 私有目录，以 root 运行 `python -m mobile.web`，APK 原生界面通过本机 API 管理；不再需要安装/打开 Termux。
 
-当前体积约 103MB；已去掉 scipy/pip，并改用纯 numpy 连通域。要再明显缩小必须原生重写 OCR/导航/UI（目标约 40MB）。
+当前体积约 106MB；已去掉 scipy/pip，并改用纯 numpy 连通域。要再明显缩小必须原生重写 OCR/导航/UI（目标约 40MB）。
 
-- 安装：`adb install -r apk/build/werss.apk`（或 `dist/werss-0.7.0.apk`）
+- 安装：`adb install -r apk/build/werss.apk`（或 `dist/werss-0.8.0.apk`）
 - 首次启动在 Magisk/KernelSU 给 `werss` root 权限，等待解压（约 327MB）
 - 默认端口 18765；若检测到 Termux 的旧 `werss.db`，首次会复制一份（不覆盖 APK 自己的库）
+- 原生界面为微信风格单行列表：左上角 ⋯ 菜单管理添加/设置/日志/重启；账号右侧是抓取/测试/记录/删除
+- 抓取失败或微信调试通道失效会发高优先级系统通知；通知里点开直接回到 App
 - 原生界面增加「发布到网站」：填 Worker 的 `publish_url` 和 token；只走 Cloudflare，不再有 git
 - 原生界面增加「抓取设置」：`fetch_full_text` 开关，关闭后新文章不存正文且 RSS 不输出 `content:encoded`
 - 网站部署见 `site/README.md`（一个 Cloudflare Worker + KV，公开读、token 写）

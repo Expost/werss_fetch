@@ -219,7 +219,7 @@ def _set_alert(acc: dict, res: dict) -> None:
     if cue:
         epoch = time.time()
     msg = (f"本轮点开 {int(res.get('page_fails') or 0)} 篇文章都拿不到页面，"
-           "WebView 调试通道可能失效了")
+           "微信调试通道未开启或已失效")
     _save_alert({
         "active": True,
         "since": prev.get("since") if prev else now.isoformat(timespec="seconds"),
@@ -529,6 +529,19 @@ def scheduler_loop():
         time.sleep(60)
 
 
+def fmt_fetched(created_at: str | None) -> str:
+    """把入库时间（UTC ISO）转成手机本地东八区展示文本。"""
+    if not created_at:
+        return ""
+    try:
+        dt = datetime.fromisoformat(created_at)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(TZ).strftime("%Y-%m-%d %H:%M")
+    except (TypeError, ValueError):
+        return created_at[:16].replace("T", " ")
+
+
 # ---------------- HTTP ----------------
 class Handler(BaseHTTPRequestHandler):
     server_version = "werss/1.0"
@@ -758,6 +771,7 @@ class Handler(BaseHTTPRequestHandler):
             except (TypeError, ValueError, OSError):
                 when = ""
             out.append({
+                "fetched_at": fmt_fetched(r.get("created_at")),
                 "title": r.get("title") or "",
                 "url": r.get("url") or "",
                 "time": when or (r.get("publish_text") or ""),
