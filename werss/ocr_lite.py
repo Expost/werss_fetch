@@ -13,6 +13,11 @@ import numpy as np
 import onnxruntime as ort
 from PIL import Image
 
+try:                      # APK 里不带 scipy；Termux 里保留原路径
+    from scipy import ndimage
+except Exception:         # pragma: no cover - 取决于运行环境
+    ndimage = None
+
 
 @dataclass
 class Item:
@@ -59,6 +64,75 @@ def read(img):
     return _default(img)
 
 
+def _label_boxes(prob: np.ndarray, text_thresh: float,
+                 box_thresh: float, unclip: float,
+                 sx: float, sy: float, w: int, h: int
+                 ) -> list[tuple[int, int, int, int]]:
+    """不依赖 scipy 的 8 连通域检测框。
+
+    按行取连续 True 段，段与上一行重叠/相邻的段做 union-find。
+    最后对每个连通域取外接框、面积均值和 unclip，结果与 ndimage.label + find_objects 对齐。
+    """
+    bitmap = prob > text_thresh
+    bh, bw = bitmap.shape
+    parent: list[int] = []
+    bbox: list[list[int]] = []       # minx, miny, maxx, maxy (inclusive)
+
+    def find(a: int) -> int:
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra == rb:
+            return
+        parent[rb] = ra
+        x0, y0, x1, y1 = bbox[ra]
+        u0, v0, u1, v1 = bbox[rb]
+        bbox[ra] = [min(x0, u0), min(y0, v0), max(x1, u1), max(y1, v1)]
+
+    prev: list[tuple[int, int, int]] = []
+    for y in range(bh):
+        row = bitmap[y].astype(np.int8)
+        if not row.any():
+            prev = []
+            continue
+        d = np.diff(np.concatenate((np.array([0], np.int8), row, np.array([0], np.int8))))
+        starts = np.flatnonzero(d == 1)
+        ends = np.flatnonzero(d == -1) - 1
+        cur: list[tuple[int, int, int]] = []
+        for s, e in zip(starts.tolist(), ends.tolist()):
+            node = len(parent)
+            parent.append(node)
+            bbox.append([s, y, e, y])
+            for ps, pe, pn in prev:
+                if ps > e + 1:
+                    break
+                if pe >= s - 1:
+                    union(node, pn)
+            cur.append((s, e, node))
+        prev = cur
+
+    boxes = []
+    for i in range(len(parent)):
+        if find(i) != i:
+            continue
+        x0, y0, x1, y1 = bbox[i]
+        cw, ch = x1 - x0 + 1, y1 - y0 + 1
+        if ch < 4 or cw < 4:
+            continue
+        patch = prob[y0:y1 + 1, x0:x1 + 1]
+        if float(patch.mean()) < box_thresh:
+            continue
+        d = cw * ch * unclip / max(2 * (cw + ch), 1)
+        bx0 = int((x0 - d) * sx); bx1 = int((x1 + 1 + d) * sx)
+        by0 = int((y0 - d) * sy); by1 = int((y1 + 1 + d) * sy)
+        boxes.append((max(0, bx0), max(0, by0), min(w, bx1), min(h, by1)))
+    return boxes
+
+
 class LiteOCR:
     def __init__(self, det_path: str, rec_path: str, threads: int = 4,
                  det_side: int = 736, text_thresh: float = 0.3,
@@ -89,15 +163,18 @@ class LiteOCR:
         canvas[:, :, :] = small
 
         prob = self.det.run(None, {"x": _norm(canvas)})[0][0, 0]
-        bitmap = prob > self.text_thresh
+        sx, sy = w / nw, h / nh
+        if ndimage is None:
+            boxes = _label_boxes(prob, self.text_thresh, self.box_thresh,
+                                 self.unclip, sx, sy, w, h)
+            return self._merge(boxes)
 
-        from scipy import ndimage
+        bitmap = prob > self.text_thresh
         labels, n = ndimage.label(bitmap, structure=np.ones((3, 3), dtype=int))
         if n == 0:
             return []
 
         boxes = []
-        sx, sy = w / nw, h / nh
         for sl in ndimage.find_objects(labels):
             if sl is None:
                 continue

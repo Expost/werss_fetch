@@ -750,6 +750,8 @@ web 层 `_plan_next` 只看 `hit_limit`，不管有没有进展都 20~50 分钟�
 仓库新增 `apk/`：一个 root-only APK 包装，内置 Python 运行时、现有 `mobile/`/`werss/` 代码和 OCR 模型。
 首次启动解压到 APK 私有目录，以 root 运行 `python -m mobile.web`，WebView 打开本机界面；不再需要安装/打开 Termux。
 
+当前体积约 103MB；已去掉 scipy/pip，并改用纯 numpy 连通域。要再明显缩小必须原生重写 OCR/导航/UI（目标约 40MB）。
+
 - 安装：`adb install -r dist/werss-0.2.0.apk`
 - 首次启动在 Magisk/KernelSU 给 `werss` root 权限，等待解压（约 327MB）
 - 默认端口 18765；若检测到 Termux 的旧 `werss.db`，首次会复制一份（不覆盖 APK 自己的库）

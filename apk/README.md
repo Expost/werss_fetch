@@ -36,7 +36,7 @@ adb install -r apk/build/werss.apk
 adb shell am start -n com.expost.werss/.MainActivity
 ```
 
-首次启动会解压约 327MB 运行时，需等待；在 Magisk 里给 `werss` root 权限。
+首次启动会解压约 265MB 运行时，需等待；在 Magisk 里给 `werss` root 权限。
 之后 WebView 里就是现有配置/抓取 UI，抓取由 APK 内 root Python 完成。
 
 ## 已知限制
@@ -44,7 +44,7 @@ adb shell am start -n com.expost.werss/.MainActivity
 - **必须 root**：截图、input、XWeb 调试 socket、root 服务都依赖 Magisk/KernelSU。
 - **不要和 Termux 版同时运行**：两套服务会同时操作微信。切换前先停 Termux 的 00-werss 服务，只用 APK。
 - 端口固定 18765；抓取失败/重启后服务会重新拉起，但旧 Python 进程会在启动前被结束。
-- 内置运行时约 327MB，APK 约 111MB；首次解压占用约 350MB。
+- 内置运行时约 265MB，APK 约 103MB；首次解压占用约 280MB。已去掉 scipy/pip，OCR 连通域改为纯 numpy。
 - APK 升级不会自动重解压 `app/` 代码；升级后需要清数据（会丢 APK 自己的库）或后续加版本化 bootstrap。
 - 文章全文/标题/分组的逻辑与 Termux 版完全同一份；GitHub 自动发布在默认配置里关闭（APK 不内置 git/ssh）。
 - 微信版本/屏幕坐标仍是当前 8.0.63 + 1080×2160 校准；换微信版本仍需调整。

@@ -813,7 +813,8 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
   `screencap/input/wm/dumpsys`，否则系统二进制会加载 Termux 库而失败。
 - 真机验证：APK 首次启动解压、WebView 显示、root 截图/点击、进入公众号、打开文章、CDP 取数均成功；
   `测试` 抓到 1 篇，`立即抓取` 打开 3 篇、新增 0 篇、扫描完成。
-- 现状：APK 约 111MB，内置运行时解压约 327MB；默认端口 18765；默认关闭 GitHub 发布。
+- 现状：APK 约 103MB，内置运行时解压约 265MB；默认端口 18765；默认关闭 GitHub 发布。
+- 已去掉 `scipy`/`pip`，OCR 连通域改为纯 numpy；仍保留 `numpy`/`onnxruntime`/`PIL`/`pypinyin`。
 - 仍需 root；文章列表/导航依赖微信 8.0.63 和 1080×2160 校准；APK 升级不会自动覆盖已有 app 代码。
 
 ### 14.6 运维速查
