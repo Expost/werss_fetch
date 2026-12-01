@@ -1,6 +1,7 @@
 # werss_fetch — 真机取链 → 公众号 RSS
 
 > 完整项目记录（背景、技术路线、踩坑清单、关键设计）见 **docs/ARCHITECTURE.md**
+> 抓取逻辑改动必须补测试：**docs/TESTING.md**（`scripts/test_all.sh`）
 > 想自己从头写一遍：**docs/IMPLEMENTATION.md**（分层讲解 + 水位线历史 + 分组状态机 + OCR/CDP 细节 + 里程碑）
 > 审查与风险清单（历史记录）：**docs/REVIEW.md**
 

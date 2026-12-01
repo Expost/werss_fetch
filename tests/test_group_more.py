@@ -107,7 +107,8 @@ def payload(title):
     return {"title": title, "mid": mid, "idx": idx, "biz": "biz", "account": "测试",
             "publish_text": "2026年12月1日 00:00", "publish_ts": 1796054400,
             "url": f"https://mp.weixin.qq.com/s?__biz=biz&mid={mid}&idx={idx}",
-            "guid": f"s:biz:{mid}:{idx}"}
+            "guid": f"s:biz:{mid}:{idx}",
+            "content_html": "<p>body</p>", "content_text": "body"}
 
 
 def run(store, expanded=False, incomplete=False):
@@ -132,6 +133,7 @@ class GroupMoreTests(unittest.TestCase):
         ids = sorted((d["mid"], d["idx"]) for d in st.saved.values())
         self.assertIn((10, 6), ids)
         self.assertEqual(st.prefix, 20)
+        self.assertTrue(all(not d.get("content_html") for d in st.saved.values()))
 
     def test_incomplete_group_does_not_advance_prefix(self):
         st = FakeStore(prefix=10, floor=5)

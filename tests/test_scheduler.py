@@ -1,11 +1,12 @@
 import sys
 import unittest
+from datetime import datetime
 
 ROOT = "/home/ghost/werss_fetch"
 sys.path.insert(0, ROOT)
 try:
     from mobile import web
-except Exception as e:  # pragma: no cover - depends on local OCR deps
+except Exception as e:  # pragma: no cover
     raise unittest.SkipTest(f"mobile.web import unavailable: {e}")
 
 
@@ -40,6 +41,30 @@ class SchedulerTests(unittest.TestCase):
             web._schedule_next_future, web._schedule_next_day, web.store.Store = old_future, old_day, old_store
         self.assertEqual(len(called), 1)
         self.assertEqual(called[0][0], "chaping")
+
+    def test_early_completed_run_keeps_today_schedule(self):
+        class FakeDT(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls(2026, 12, 1, 0, 30, tzinfo=tz)
+
+        due = {}
+        class Store:
+            def __init__(self, path):
+                pass
+            def set_next_due(self, slug, when):
+                due["when"] = when
+
+        cfg = {"accounts": [{"name": "差评", "slug": "chaping", "schedule": "13:10"}],
+               "jitter_min": 0, "skip_day_prob": 0}
+        old_dt, old_store = web.datetime, web.store.Store
+        try:
+            web.datetime = FakeDT
+            web.store.Store = Store
+            web._schedule_next_future("chaping", cfg)
+        finally:
+            web.datetime, web.store.Store = old_dt, old_store
+        self.assertTrue(due["when"].startswith("2026-12-01T13:10"))
 
 
 if __name__ == "__main__":

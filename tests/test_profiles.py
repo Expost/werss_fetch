@@ -51,6 +51,15 @@ class ProfileParseTests(unittest.TestCase):
         self.assertNotIn("AI+", titles)
         self.assertFalse(any(t == "游戏。" for t in titles))
 
+    def test_compact_row_title_on_right(self):
+        items = [
+            it("今天", top=100),
+            it("紧凑行标题", left=600, right=1000, top=200),
+            it("阅读100赞1", left=90, top=260, right=500),
+        ]
+        cards = profiles.parse(items, 1080, 2160)
+        self.assertEqual([c.title for c in cards], ["紧凑行标题"])
+
 
 if __name__ == "__main__":
     unittest.main()
