@@ -24,6 +24,11 @@ public class SettingsActivity extends Activity {
     private CheckBox pubEnabled;
     private TextView fullStatus;
     private TextView pubStatus;
+    private EditText jitterInput;
+    private EditText retryInput;
+    private EditText gapMinInput;
+    private EditText gapMaxInput;
+    private TextView schedStatus;
     private boolean loaded = false;
 
     @Override
@@ -65,6 +70,41 @@ public class SettingsActivity extends Activity {
                 new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT));
         body.addView(group1, bodyLp());
+
+        body.addView(section("调度"));
+        LinearLayout groupSched = group();
+        groupSched.addView(label("时间抖动范围（±分钟）"));
+        jitterInput = Ui.input(this, "例如 90", "90",
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        jitterInput.setBackground(Ui.bordered(this, Ui.SURFACE, Ui.LINE, 8));
+        groupSched.addView(jitterInput, fieldLp());
+        groupSched.addView(label("失败后重试（分钟）"));
+        retryInput = Ui.input(this, "例如 30", "30",
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        retryInput.setBackground(Ui.bordered(this, Ui.SURFACE, Ui.LINE, 8));
+        groupSched.addView(retryInput, fieldLp());
+        groupSched.addView(label("账号间隔最小（秒）"));
+        gapMinInput = Ui.input(this, "例如 25", "25", InputType.TYPE_CLASS_NUMBER);
+        gapMinInput.setBackground(Ui.bordered(this, Ui.SURFACE, Ui.LINE, 8));
+        groupSched.addView(gapMinInput, fieldLp());
+        groupSched.addView(label("账号间隔最大（秒）"));
+        gapMaxInput = Ui.input(this, "例如 90", "90", InputType.TYPE_CLASS_NUMBER);
+        gapMaxInput.setBackground(Ui.bordered(this, Ui.SURFACE, Ui.LINE, 8));
+        groupSched.addView(gapMaxInput, fieldLp());
+        TextView schedHint = Ui.text(this,
+                "时间抖动：计划点前后随机偏移，90 表示最多约 ±1.5 小时。\n"
+                        + "账号间隔：一个号结束后，下一个号开始前随机等 25~90 秒。",
+                12, Ui.MUTED, false);
+        schedHint.setPadding(0, 0, 0, Ui.dp(this, 8));
+        groupSched.addView(schedHint);
+        schedStatus = Ui.text(this, "", 12, Ui.MUTED, false);
+        schedStatus.setPadding(0, 0, 0, Ui.dp(this, 8));
+        groupSched.addView(schedStatus);
+        groupSched.addView(Ui.button(this, "保存调度设置", Ui.PRIMARY, Color.WHITE,
+                        v -> saveSchedule()),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+        body.addView(groupSched, bodyLp());
 
         body.addView(section("发布到网站"));
         LinearLayout group2 = group();
@@ -147,6 +187,13 @@ public class SettingsActivity extends Activity {
                 if (fs != null) {
                     fullText.setChecked(fs.optBoolean("fetch_full_text", true));
                     fullStatus.setText(fullText.isChecked() ? "保存全文" : "只存标题/时间/链接");
+                    jitterInput.setText(fmtNum(fs.optDouble("jitter_min", 90)));
+                    retryInput.setText(fmtNum(fs.optDouble("retry_minutes", 30)));
+                    gapMinInput.setText(fmtNum(fs.optDouble("gap_min", 25)));
+                    gapMaxInput.setText(fmtNum(fs.optDouble("gap_max", 90)));
+                    schedStatus.setText("当前抖动 ±" + fmtNum(fs.optDouble("jitter_min", 90))
+                            + " 分钟 · 间隔 " + fmtNum(fs.optDouble("gap_min", 25))
+                            + "~" + fmtNum(fs.optDouble("gap_max", 90)) + " 秒");
                 }
                 if (fp != null) {
                     pubUrl.setText(fp.optString("url", ""));
@@ -156,6 +203,34 @@ public class SettingsActivity extends Activity {
                 }
                 loaded = true;
             });
+        }).start();
+    }
+
+    private String fmtNum(double v) {
+        return v == Math.rint(v) ? String.valueOf((long) v) : String.valueOf(v);
+    }
+
+    private void saveSchedule() {
+        new Thread(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("jitter_min", Double.parseDouble(jitterInput.getText().toString().trim()));
+                body.put("retry_minutes", Double.parseDouble(retryInput.getText().toString().trim()));
+                body.put("gap_min", Integer.parseInt(gapMinInput.getText().toString().trim()));
+                body.put("gap_max", Integer.parseInt(gapMaxInput.getText().toString().trim()));
+                JSONObject r = Api.post("/api/settings", body);
+                runOnUiThread(() -> {
+                    if (r.has("error")) {
+                        Toast.makeText(this, r.optString("error"), Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    Toast.makeText(this, "调度设置已保存", Toast.LENGTH_SHORT).show();
+                    load();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "保存失败：" + e.getMessage(),
+                        Toast.LENGTH_SHORT).show());
+            }
         }).start();
     }
 

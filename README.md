@@ -292,8 +292,8 @@ after restart (无 webview):  无微信 socket
 jitter_min: 90        # 计划时间前后随机 ±90 分钟
 # 不再按天跳过；每个时段都会排期
 max_delay_hours: 6    # 错过计划超过 6 小时就顺延到明天，避免半夜集中刷
-retry_minutes: 30     # 失败后 30 分钟重试
-gap_min/gap_max       # 两个号之间的间隔（秒）
+retry_minutes: 30     # 失败后多少分钟重试
+gap_min/gap_max       # 一个号结束后，下一个号开始前随机等待的秒数范围
 ```
 
 抖动量由 `md5(slug + 日期 + 时段)` 决定，所以**同一天多次 tick 算出来的时间是固定的**，
@@ -760,6 +760,7 @@ web 层 `_plan_next` 只看 `hit_limit`，不管有没有进展都 20~50 分钟�
 - 每个公众号可以设置多个每日抓取时间；点击账号行可编辑名称和时间
 - 前台服务常驻一条低优先级状态通知（W 图标），用于保活和健康监督
 - Java supervisor 每 10 秒检查 `/api/health`，Python 退出或连续无响应会自动重启并通知
+- 原生「设置 → 调度」可修改 `jitter_min`、`retry_minutes`、`gap_min`、`gap_max`
 - 抓取失败、微信调试通道失效、Python 崩溃时另发高优先级通知；通知里点开直接回到 App
 - 原生界面增加「发布到网站」：填 Worker 的 `publish_url` 和 token；只走 Cloudflare，不再有 git
 - 原生界面增加「抓取设置」：`fetch_full_text` 开关，关闭后新文章不存正文且 RSS 不输出 `content:encoded`

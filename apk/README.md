@@ -9,6 +9,7 @@
 - 公众号支持多个每日抓取时间；排期会取下一个时间点
 - 前台服务保留一条低优先级状态通知，图标是自定义 W；用于保活和 supervision
 - Java supervisor：每 10 秒请求 `/api/health`，连续 3 次失败或进程退出会自动重启并通知
+- 「设置 → 调度」可修改抖动范围、失败重试分钟、账号之间最小/最大等待秒数
 - 抓取失败/微信调试通道失效/Python 崩溃时，Python 或 Java 通过显式广播交给 `NotificationReceiver` 发高优先级系统通知
 - 不需要安装或打开 Termux；需要 Magisk/KernelSU 给 APK root 授权
 - 首次启动若检测到 `/data/data/com.termux/files/home/werss_app/werss.db`，会复制旧库（只在 APK 库不存在时）

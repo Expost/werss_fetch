@@ -97,8 +97,8 @@ def _android_notify(title: str, text: str, nid: int = 2001) -> None:
 def load_cfg() -> dict:
     if CONFIG.exists():
         return json.loads(CONFIG.read_text(encoding="utf-8"))
-    return {"accounts": [], "jitter_min": 90,
-            "run_timeout_min": 12}
+    return {"accounts": [], "jitter_min": 90, "retry_minutes": 30,
+            "gap_min": 25, "gap_max": 90, "run_timeout_min": 12}
 
 
 def save_cfg(cfg: dict) -> None:
@@ -137,6 +137,7 @@ JOBS: dict[str, Job] = {}
 QUEUE: "queue.Queue[Job]" = queue.Queue()
 BUSY = threading.Lock()
 CUR: Job | None = None            # 当前正在跑的任务，给 /api/state 报进度
+LAST_END: float = 0.0             # 上一个任务结束时间，用于账号间 gap
 LAST: dict = {}                   # 上一次抓取的摘要，重启后从 runs.jsonl 恢复
 
 
@@ -303,12 +304,24 @@ def _boot():
 
 
 def worker_loop():
-    global CUR
+    global CUR, LAST_END
     while True:
         job = QUEUE.get()
+        CUR = job
+        try:
+            c = load_cfg()
+            if LAST_END:
+                lo = float(c.get("gap_min", 25))
+                hi = float(c.get("gap_max", 90))
+                if hi < lo:
+                    lo, hi = hi, lo
+                wait = LAST_END + random.uniform(lo, hi) - time.time()
+                if wait > 0:
+                    time.sleep(wait)
+        except Exception:
+            pass
         job.state = "运行中"
         job.started = datetime.now(TZ).isoformat(timespec="seconds")
-        CUR = job
         slug = None
         cfg = None
         try:
@@ -386,13 +399,14 @@ def worker_loop():
                     n = _bump_fail(slug)
                     store.Store(str(DB)).set_last_result(slug, f"连续失败 {n} 次：{e}"[:200])
                     cfg = cfg or load_cfg()
+                    retry = float((cfg or {}).get("retry_minutes", 30))
                     if n >= 3:
-                        # 连着三次都进不去，别每 30 分钟骚扰一次，直接顺延到明天的人工检查
+                        # 连着三次都进不去，直接顺延到明天的人工检查
                         _schedule_next_day(slug, cfg)
                         log(f"{job.title} 连续失败 {n} 次，顺延到明天")
                     else:
                         store.Store(str(DB)).set_next_due(
-                            slug, (datetime.now(TZ) + timedelta(minutes=30)).isoformat())
+                            slug, (datetime.now(TZ) + timedelta(minutes=retry)).isoformat())
                 except Exception:
                     pass
         finally:
@@ -406,6 +420,7 @@ def worker_loop():
             except Exception:
                 pass
             CUR = None
+            LAST_END = time.time()
             QUEUE.task_done()
 
 
@@ -506,10 +521,11 @@ def _stall_backoff(acc: dict, cfg: dict) -> str:
         _schedule_next_day(slug, cfg)
         log(f"{acc['name']} 连续 {n} 次无新增且未扫描完，顺延到明天（需人工检查）")
         return f" · 无新增且未扫描完（连续 {n} 次），已顺延到明天，请人工检查"
-    nxt = datetime.now(TZ) + timedelta(minutes=30)
+    retry = float(cfg.get("retry_minutes", 30))
+    nxt = datetime.now(TZ) + timedelta(minutes=retry)
     store.Store(str(DB)).set_next_due(slug, nxt.isoformat())
-    log(f"{acc['name']} 无新增且未扫描完（连续 {n} 次），30 分钟后再试")
-    return f" · 无新增且未扫描完（连续 {n} 次），30 分钟后再试"
+    log(f"{acc['name']} 无新增且未扫描完（连续 {n} 次），{retry:g} 分钟后再试")
+    return f" · 无新增且未扫描完（连续 {n} 次），{retry:g} 分钟后再试"
 
 
 # ---------------- 连续失败计数 ----------------
@@ -566,7 +582,7 @@ def scheduler_loop():
                             break
                         day += timedelta(days=1)
                     continue
-                if datetime.fromisoformat(nd) <= now and QUEUE.empty():
+                if datetime.fromisoformat(nd) <= now and CUR is None and QUEUE.empty():
                     log(f"到期，排队: {acc['name']}")
                     submit("run", acc["name"])
                     # 先推后，避免重复入队
@@ -656,7 +672,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         if u.path == "/api/settings":
             cfg = load_cfg()
-            self._json({"fetch_full_text": bool(cfg.get("fetch_full_text", True))})
+            self._json({
+                "fetch_full_text": bool(cfg.get("fetch_full_text", True)),
+                "jitter_min": cfg.get("jitter_min", 90),
+                "retry_minutes": cfg.get("retry_minutes", 30),
+                "gap_min": cfg.get("gap_min", 25),
+                "gap_max": cfg.get("gap_max", 90),
+            })
             return
         if u.path == "/api/job":
             jid = parse_qs(u.query).get("id", [""])[0]
@@ -747,9 +769,31 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True, "has_token": bool(cfg.get("publish_token"))})
             elif u.path == "/api/settings":
                 cfg = load_cfg()
-                cfg["fetch_full_text"] = bool(data.get("fetch_full_text"))
+                if "fetch_full_text" in data:
+                    cfg["fetch_full_text"] = bool(data.get("fetch_full_text"))
+                for key, lo, hi in (("jitter_min", 0, 360),
+                                    ("retry_minutes", 1, 1440),
+                                    ("gap_min", 0, 600),
+                                    ("gap_max", 0, 600)):
+                    if key not in data:
+                        continue
+                    try:
+                        v = float(data.get(key))
+                    except (TypeError, ValueError):
+                        self._json({"error": f"{key} 必须是数字"}, 400)
+                        return
+                    if not (lo <= v <= hi):
+                        self._json({"error": f"{key} 超出范围 {lo}~{hi}"}, 400)
+                        return
+                    cfg[key] = int(v) if key != "jitter_min" else v
+                if float(cfg.get("gap_min", 0)) > float(cfg.get("gap_max", 0)):
+                    self._json({"error": "gap_min 不能大于 gap_max"}, 400)
+                    return
                 save_cfg(cfg)
-                self._json({"ok": True, "fetch_full_text": cfg["fetch_full_text"]})
+                self._json({"ok": True,
+                            "fetch_full_text": bool(cfg.get("fetch_full_text", True)),
+                            **{k: cfg.get(k) for k in
+                               ("jitter_min", "retry_minutes", "gap_min", "gap_max")}})
             elif u.path == "/api/test":
                 name = (data.get("name") or "").strip()
                 if not name:
