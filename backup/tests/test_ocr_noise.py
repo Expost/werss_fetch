@@ -6,8 +6,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT = "/home/ghost/werss_fetch"
-sys.path.insert(0, ROOT)
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "backup" / "phone"))
+sys.path.insert(0, str(ROOT / "backup" / "server"))
 
 from mobile import engine
 

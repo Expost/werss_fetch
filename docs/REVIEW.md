@@ -1,3 +1,5 @@
+> **仓库整理说明（2026-12）**：当前主线是 `apk/`。文中出现的 `mobile/`、`werss/`、`tests/`、`scripts/` 路径属于历史布局，源码已归档到 `backup/phone/`、`backup/server/`、`backup/tests/`，仅作参考。
+
 > **2026-12-01 说明**：本文是 2026-11-30 的审查记录，其中“水位线/base/连续 2~6 篇/max_n”结论对应旧实现。
 > 手机端已按更新(mid)分组的 prefix/floor 状态机重写，当前设计见 ARCHITECTURE.md 14.3 / 14.5.6。
 

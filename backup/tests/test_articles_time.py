@@ -1,7 +1,10 @@
 import sys
 import unittest
+from pathlib import Path
 
-sys.path.insert(0, "/home/ghost/werss_fetch")
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "backup" / "phone"))
+sys.path.insert(0, str(ROOT / "backup" / "server"))
 from mobile.web import fmt_fetched
 
 

@@ -3,8 +3,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = "/home/ghost/werss_fetch"
-sys.path.insert(0, ROOT)
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "backup" / "phone"))
+sys.path.insert(0, str(ROOT / "backup" / "server"))
 
 import mobile.web as web
 

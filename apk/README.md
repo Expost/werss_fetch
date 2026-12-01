@@ -3,7 +3,7 @@
 这是一个 **root-only** 的单 APK 包装：
 
 - APK 内置 Python 3.14 运行时（来自 Termux aarch64 包，已验证可脱离 Termux 前缀运行）
-- 首次启动把 `runtime/usr`、现有 `mobile/` + `werss/` 代码、OCR 模型解压到 APK 私有目录
+- 首次启动把 `runtime/usr`、已打包的 `app/mobile` + `app/werss` 代码、OCR 模型解压到 APK 私有目录
 - 以 root 启动 `python -m mobile.web`，原生 Android 界面通过本机 `http://127.0.0.1:18765` 管理抓取
 - 原生界面是微信风格浅色列表：账号操作在右、左上角 ⋯ 下拉菜单；不再加载 WebView
 - 公众号支持多个每日抓取时间；排期会取下一个时间点
@@ -22,8 +22,8 @@
 
 ```
 runtime/usr/...      # Python 运行时（bin/python3.14, lib/python3.14, 依赖 .so）
-app/mobile/...       # 本仓库 mobile/
-app/werss/...        # 本仓库 werss/
+app/mobile/...       # 历史 Termux 手机版代码（现归档 backup/phone/mobile）
+app/werss/...        # 通用抓取代码（现归档 backup/server/werss）
 app/models/...       # det.onnx / rec.onnx
 app/config.json      # 默认配置（发布默认关闭）
 ```
@@ -31,7 +31,7 @@ app/config.json      # 默认配置（发布默认关闭）
 构建 APK：
 
 ```bash
-scripts/build_apk.sh
+apk/scripts/build_apk.sh
 # 产物：apk/build/werss.apk
 ```
 

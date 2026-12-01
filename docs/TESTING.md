@@ -6,10 +6,10 @@
 ## 必须跑
 
 ```bash
-scripts/test_all.sh
+backup/tests/test_all.sh
 ```
 
-它使用项目 venv 运行 `tests/test_*.py` 全部用例。
+它使用项目 venv 运行 `backup/tests/test_*.py` 全部历史用例。
 
 ## 抓取错误 → 必须覆盖的场景
 
@@ -29,7 +29,7 @@ scripts/test_all.sh
 
 ## 写法
 
-- 优先用 `tests/test_group_more.py` 的 FakeDev/FakeVision/FakeStore 模拟列表和组。
+- 优先用 `backup/tests/test_group_more.py` 的 FakeDev/FakeVision/FakeStore 模拟列表和组。
 - 用真实 `werss.profiles.parse`，不要 mock 掉解析器。
 - 测试要确定性：不依赖当前时间、真实手机、网络；时间用 fake datetime，HTTP 用本地 Server。
 - 每个用例只断言“用户可见结果”：保存了哪些 `(mid, idx)`、prefix/floor、RSS 内容、错误码。
@@ -38,7 +38,7 @@ scripts/test_all.sh
 
 1. 复现问题，先写失败测试。
 2. 修代码。
-3. `scripts/test_all.sh` 全过。
+3. `backup/tests/test_all.sh` 全过。
 4. 真机回归一次；若真机行为与测试模型不同，补测试模型，而不是只修代码。
 
 ## 健康检查与 supervisor
@@ -47,11 +47,11 @@ scripts/test_all.sh
 
 ## 多时段排期
 
-`_schedule_times` 支持 `schedules: ["09:30","15:20"]` 和旧的逗号字符串；`tests/test_scheduler.py` 覆盖下一个时段选择。
+`_schedule_times` 支持 `schedules: ["09:30","15:20"]` 和旧的逗号字符串；`backup/tests/test_scheduler.py` 覆盖下一个时段选择。
 
 ## 文章抓取时间
 
-`/api/articles` 返回 `fetched_at`，由数据库 `created_at`（UTC）转成东八区展示；对应测试 `tests/test_articles_time.py`。
+`/api/articles` 返回 `fetched_at`，由数据库 `created_at`（UTC）转成东八区展示；对应测试 `backup/tests/test_articles_time.py`。
 
 ## OCR 噪声记录
 

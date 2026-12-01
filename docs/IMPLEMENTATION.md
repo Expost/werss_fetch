@@ -1,3 +1,5 @@
+> **仓库整理说明（2026-12）**：当前主线是 `apk/`。文中出现的 `mobile/`、`werss/`、`tests/`、`scripts/` 路径属于历史布局，源码已归档到 `backup/phone/`、`backup/server/`、`backup/tests/`，仅作参考。
+
 # 从零实现：微信公号抓取 + RSS（实现说明）
 
 > 目标读者：会 Python 基本语法（函数、类、异常、文件读写），但没有做过 Android 自动化 / OCR / 浏览器调试的开发者。
