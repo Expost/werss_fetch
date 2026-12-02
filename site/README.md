@@ -2,6 +2,22 @@
 
 一个 Worker 同时负责只读站点和 APK 上传，不需要 R2、Pages、Access。
 
+## 当前部署（2026-12-02）
+
+Cloudflare `workers.dev` 在手机网络下 TLS 被重置，现改为自有服务器：
+
+- 站点：`https://stock.213312.xyz/`
+- Caddy：`stock.213312.xyz { reverse_proxy 127.0.0.1:3388; encode zstd gzip }`
+- 服务：`werss-feed.service`（systemd，用户 `lighthouse`）
+- 代码：`/home/lighthouse/werss-feed/server.py`（本目录的 `server.py`）
+- 数据：`/home/lighthouse/werss-feed/data/<slug>.xml` + `manifest.json`
+- 上传：`POST https://stock.213312.xyz/api/feeds/<slug>?name=<名称>`，
+  请求头 `Authorization: Bearer <WERSS_TOKEN>`
+- 手机 `config.json`：`publish_url` 指向
+  `https://stock.213312.xyz/api/feeds`
+
+旧 Cloudflare Worker 方案保留在本目录作参考，不再是当前发布路径。
+
 ## 部署
 
 ```bash
