@@ -372,19 +372,13 @@ def worker_loop():
                     _reset_fail(acc["slug"])
                     _plan_next(acc["slug"], cfg, res)
                     job.state = "完成"
-                elif int(res.get("page_fails") or 0) > 0 and int(res.get("pages_ok") or 0) == 0:
-                    # 一张文章页都打不开：通道/页面异常。这种空转不能无限补跑，
-                    # 按失败退避，连续 3 次顺延到明天。
-                    job.summary += _stall_backoff(acc, cfg)
-                    job.state = "失败"
                 else:
-                    # 通道能用（或本轮没碰页面），只是没新增/有文章没确认：
-                    # 继续 20~50 分钟补跑，不能按失败退避把文章拖到明天。
-                    job.summary += " · 未扫描完，稍后补跑"
-                    if int(res.get("pages_ok") or 0) > 0:
-                        _reset_fail(acc["slug"])
-                    _plan_next(acc["slug"], cfg, res)
-                    job.state = "完成"
+                    # 本轮 0 新增又没扫完：不管是通道打不开，还是某张卡片一直
+                    # 确认不了，都不能每 20~50 分钟无限重跑。先按 retry_minutes
+                    # 退避；连续 3 次仍无进展就顺延到明天，等人工检查。
+                    job.summary += _stall_backoff(acc, cfg)
+                    job.state = ("失败" if int(res.get("page_fails") or 0) > 0
+                                 and int(res.get("pages_ok") or 0) == 0 else "完成")
                 job.add(job.summary)
                 log(f"{acc['name']} {job.state}：{job.summary}")
                 st.set_last_result(acc["slug"], job.summary)

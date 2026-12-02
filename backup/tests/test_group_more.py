@@ -52,6 +52,7 @@ class FakeVision:
         self.dev = dev
         self.items = screen(expanded=expanded, incomplete=incomplete)
         self.expanded = expanded
+        self.incomplete = incomplete
         self.sig = b"screen-initial"
     def size(self):
         return (1080, 2160)
@@ -64,7 +65,7 @@ class FakeVision:
     def tap_item(self, item):
         text = getattr(item, "title", None) or getattr(item, "text", "")
         if "余下" in text or "查看更多" in text:
-            if self.expanded:
+            if self.expanded or self.incomplete:
                 return
             self.items = screen(expanded=True, incomplete=False)
             self.sig = b"screen-expanded"
@@ -90,6 +91,9 @@ class FakeStore:
             return False
         self.saved[data["guid"]] = data
         return True
+    def has(self, guid):
+        return guid in self.saved
+
     def enrich(self, data):
         return False
     def refresh_meta(self, data):

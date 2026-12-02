@@ -7,6 +7,7 @@ import random
 import re
 import time
 import unicodedata
+from difflib import SequenceMatcher
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -35,6 +36,42 @@ def _pos_tried(tried: list[tuple[bytes, int]], sig: bytes, y: int, tol: int = 80
     if not sig:
         return False
     return any(s == sig and abs(y - ty) <= tol for s, ty in tried)
+
+
+def _is_blocked_title(title: str, blocked: set[str]) -> bool:
+    """标题是否已经处理过；容忍 OCR 截断/多出「全文」的变体。
+
+    blocked 里放的是本轮实际取到的完整标题。OCR 常把长标题截成前缀，
+    或末尾多认出一个「全文」；只做“候选是已知标题前缀”的保守匹配，
+    避免同一篇被反复点开，又不做任意包含匹配。
+    """
+    t = _tkey(title)
+    if t.endswith("全文"):
+        t = t[:-2]
+    if not t:
+        return False
+    if t in blocked:
+        return True
+    if len(t) < 5:
+        return False
+    for b in blocked:
+        if t in b or b in t:
+            return True
+        # OCR 偶尔漏字（2077 -> 207），用相似度兜住；阈值保守，
+        # 只屏蔽本轮已经打开过的标题，避免把不同文章误判成重复。
+        if len(t) >= 6 and SequenceMatcher(None, t, b).ratio() >= 0.90:
+            return True
+    return False
+
+
+def _same_title(a: str, b: str) -> bool:
+    """判断两张卡/文章标题是否同一篇，容忍 OCR 截断和漏字。"""
+    ta, tb = _tkey(a), _tkey(b)
+    if not ta or not tb:
+        return False
+    if ta == tb or ta in tb or tb in ta:
+        return True
+    return len(ta) >= 6 and len(tb) >= 6 and SequenceMatcher(None, ta, tb).ratio() >= 0.88
 
 
 def _recent_title(recent: list[tuple[int, str]], title: str) -> bool:
@@ -215,6 +252,26 @@ def read_article(v, dev, page, mood: float = 1.0, deadline: float | None = None,
 JS_STATS = "({chars: document.body.innerText.length, scroll_h: document.body.scrollHeight, view_h: window.innerHeight})"
 
 
+def skim_article(v, data: dict, deadline: float | None = None) -> None:
+    """已入库文章：不读全文，但像人一样翻一两下再退，避免点开就秒回。"""
+    scroll_css = int(data.get("scroll_h") or 0)
+    view_css = int(data.get("view_h") or 0) or 780
+    _, h = v.size()
+    total_phys = max(scroll_css - view_css, 0) * max(h / max(view_css, 1), 1.0)
+    if total_phys < h * 0.30:
+        nap = random.uniform(0.9, 1.8)
+        if deadline is not None:
+            nap = min(nap, max(0.0, deadline - time.time()))
+        time.sleep(nap)
+        return
+
+    for _ in range(random.choice((1, 1, 2))):
+        if deadline is not None and time.time() >= deadline:
+            break
+        v.scroll_read(distance=h * random.uniform(0.10, 0.22))
+        time.sleep(random.uniform(0.45, 1.1))
+
+
 def pub_date(ts) -> "datetime.date | None":
     """发布时间戳 -> 东八区日期。取不到返回 None。"""
     try:
@@ -353,6 +410,8 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
     bottom = False
     last_more = None
     blank = 0
+    anchor = None
+    anchor_misses = 0
 
     def _process(data: dict) -> None:
         nonlocal new, scan_max
@@ -370,7 +429,7 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             read_article(v, dev, page, deadline=deadline, stats=data)
             log(f"  阅读 {time.time() - t0:.0f}s")
         else:
-            log("  库里已有，跳过阅读")
+            log("  库里已有，翻一下再返回")
             changed = False
             enrich = getattr(store, "enrich", None)
             if enrich is not None and enrich(data):
@@ -380,6 +439,9 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
                 changed = True
             if changed:
                 log("  补全了正文/标题/发布时间")
+            t0 = time.time()
+            skim_article(v, data, deadline=deadline)
+            log(f"  旧文翻看 {time.time() - t0:.1f}s")
         cur_idxs.add(data["idx"])
 
     def _finish_group(complete: bool) -> bool:
@@ -440,15 +502,47 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
                 cur_expected = max(cur_expected, 3 + int(mm.group(1)))
 
         screen_sig = getattr(v, "last_hash", lambda: b"")()
-        cards = [c for c in profiles.parse(items, w, h)
+        parsed_cards = profiles.parse(items, w, h)
+        cards = [c for c in parsed_cards
                  if c.title.strip() and c.x < w * 0.80
                  and not (len(c.title.strip()) <= 2 and c.x < w * 0.5)
                  and not _pos_tried(tried_cards, screen_sig, c.y)
-                 and _tkey(c.title) not in blocked_titles]
+                 and not _is_blocked_title(c.title, blocked_titles)]
+
+        # 锚点：当前组最后处理过的那张卡。展开「余下」后微信可能把列表
+        # 停在下一组；先找回锚点，只点它下面的卡，避免直接跳到下一组。
+        if anchor is not None:
+            anchor_card = next((c for c in parsed_cards
+                                if _same_title(c.title, anchor["ocr"])
+                                or _same_title(c.title, anchor["title"])), None)
+            if anchor_card is None:
+                if anchor_misses < 5:
+                    log(f"  当前屏没找到上次的卡（锚点 mid={anchor['mid']}.{anchor['idx']}），向上回滚")
+                    scroll_back(dev, w, h)
+                    anchor_misses += 1
+                    last_more = None
+                    tried_cards.clear()
+                    time.sleep(random.uniform(0.4, 0.9))
+                    continue
+                log("  连续回滚仍找不到锚点，回退到全局候选")
+                anchor = None
+                anchor_misses = 0
+            else:
+                anchor_misses = 0
+                cards = [c for c in cards if c.top > anchor_card.bottom + 2]
+
         normal_cards, suspect_cards = [], []
         for c in cards:
             (suspect_cards if _recent_title(recent_open, c.title) else normal_cards).append(c)
         cands = normal_cards or suspect_cards
+
+        # 当前组还有「余下 N 篇」时，先展开；不要先点下面/下一组的卡片。
+        # 展开项在 more 下方，而下一组卡片也在 more 下方；如果 more 位于所有
+        # 候选之上，说明它是当前组未展开的剩余文章。
+        if (more is not None and cur_mid is not None and len(cur_idxs) >= 3
+                and (more.text, more.cy) != last_more
+                and (not cands or more.cy < min(c.y for c in cands))):
+            cands = []
 
         if not cands:
             # 当前屏没有可处理卡片时，才处理“余下/查看更多”。
@@ -477,7 +571,7 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             time.sleep(0.5)
             after_hash = getattr(v, "screen_hash", lambda: b"")()
             if before_hash and after_hash and before_hash == after_hash:
-                if cur_expected and len(cur_idxs) < cur_expected and cur_backtracks < 2:
+                if cur_expected and len(cur_idxs) < cur_expected and cur_backtracks < 4:
                     log(f"  到列表底部但组只看到 {len(cur_idxs)}/{cur_expected} 篇，回滚找剩余")
                     scroll_back(dev, w, h)
                     cur_backtracks += 1
@@ -555,6 +649,7 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
         # 组切换：mid 变化说明上一组结束
         if cur_mid is None:
             cur_mid = data["mid"]
+            anchor = None
             cur_idxs = set()
             cur_expected = 0
             cur_backtracks = 0
@@ -564,12 +659,20 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
                 first_mid_run = cur_mid
             log(f"  开始组 mid={cur_mid}")
         elif data["mid"] != cur_mid:
-            if cur_expected and len(cur_idxs) < cur_expected and cur_backtracks < 2:
+            if cur_expected and len(cur_idxs) < cur_expected and cur_backtracks < 4:
+                # 这张卡已经属于下一组，但当前组还没收齐。先记住它，避免
+                # 回滚后又被当成“新候选”反复打开；只屏蔽库里已有的，
+                # 真正的新文章不能因此漏掉。
+                if store.has(data.get("guid") or ""):
+                    blocked_titles.add(_tkey(data.get("title") or ""))
                 log(f"  组 mid={cur_mid} 只看到 {len(cur_idxs)}/{cur_expected} 篇，回滚找剩余")
                 if not back_to_profile(dev, log=log, deadline=deadline):
                     log("回不到公众号主页，结束本次（本轮不推进水位线）")
                     break
-                scroll_back(dev, w, h)
+                # 刚才打开的是下一组，剩余卡片在当前组、通常在屏幕上方；
+                # 只回滚一屏经常还停在下一组，回两屏再找。
+                for _ in range(2):
+                    scroll_back(dev, w, h)
                 cur_backtracks += 1
                 last_more = None
                 tried_cards.clear()
@@ -580,12 +683,28 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
                     log("回不到公众号主页，结束本次（本轮不推进水位线）")
                 break
             cur_mid = data["mid"]
+            anchor = None
             cur_idxs = set()
             cur_expected = 0
             cur_backtracks = 0
             cur_more_tapped = False
             cur_unresolved = False
             log(f"  开始组 mid={cur_mid}")
+
+        # 新组的 mid 已经 <= 上次完整前缀：这一组及更旧的更新都已完整扫过，
+        # 不需要再逐篇打开。直接推进 prefix 并结束，避免在已覆盖的旧组上
+        # 因为「余下」展开位置/OCR 问题把整轮卡成未完成。
+        if (not initializing and prefix_mid and cur_mid < prefix_mid
+                and not cur_unresolved):
+            if first_mid_run and first_mid_run > prefix_mid:
+                prefix_mid = first_mid_run
+            store.set_group_state(slug, prefix_mid, init_floor)
+            log(f"  组 mid={cur_mid} 已在上次完整前缀 {prefix_mid} 内，停止")
+            completed = True
+            if not back_to_profile(dev, log=log, deadline=deadline):
+                log("回不到公众号主页，结束本次（本轮不推进水位线）")
+                completed = False
+            break
 
         key = (data["mid"], data["idx"])
         if key in seen_key:
@@ -599,6 +718,9 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             continue
         seen_key.add(key)
         _process(data)
+        anchor = {"mid": data["mid"], "idx": data["idx"],
+                  "ocr": card.title, "title": data.get("title") or ""}
+        anchor_misses = 0
         if data.get("title"):
             blocked_titles.add(_tkey(data["title"]))
 

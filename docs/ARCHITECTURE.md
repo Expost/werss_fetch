@@ -395,7 +395,7 @@ chown 给 Termux uid(10173) → 清 `__pycache__` → 调 `/data/adb/service.d/0
 | 失败被当成成功（日志写「完成：新增 0 篇」） | run_account 失败时返回 {"error": ...}，web 层只读 res["new"] | 有 error 就抛异常，任务记失败并写日志；latest() 也改成抛错 |
 | 聊天页/首页 activity 都是 LauncherUI | 微信 8.0.6x 的所有 tab 和聊天页都在 LauncherUI 里，只有会话页 (ChattingUI) 和主页 (ContactInfoUI) 才独立 | ensure_home 增加底部 tab 栏 OCR 校验，别只信 activity |
 | 一次群发的第 2、3 篇永远抓不到 | 页内去重只比 mid，但一次群发共用一个 mid、只有 idx 不同 | 去重键改成 (mid, idx)，和水位线一致 |
-| 抓到昨天的文章后还继续打开前天的 | 停止条件是"连续 3 篇已收录"，而且已收录的也要跑一遍拟人阅读 | 改成水位线边界：mid 比水位线小就立即停止；同一次群发（mid 相同）继续看兄弟篇；已收录的不再模拟阅读，直接返回 |
+| 抓到昨天的文章后还继续打开前天的 | 停止条件是"连续 3 篇已收录"，而且已收录的也要跑一遍拟人阅读 | 改成水位线边界：mid 比水位线小就立即停止；同一次群发（mid 相同）继续看兄弟篇；已收录的不再整篇阅读，直接返回（2026-12-02 改为翻 1~2 下再返回，避免秒退） |
 | 一次群发超过 3 篇时，后面几篇永远抓不到 | 列表只显示前 3 篇 + 「余下 N 篇」，不点开就看不到其余；而且展开后是紧凑行，标题经常只 OCR 出一两个字，被"标题至少 6 字"的过滤条件丢掉 | 每轮先找「余下 N 篇」并点开；卡片长度下限降到 1、x 上限放宽到 0.98w（紧凑行标题在右侧）；实测补齐了差评一次群发里漏掉的两篇 |
 | 首抓把历史全抓了 | 水位线为 (0,0) 时 `mid < wmid` 永不成立，抓满 max_n 就补跑，一路往几个月前回溯 | 首抓只认当天，且期间不推进水位线，走完一整天再落 |
 | 首抓抓到一半被 max_n 截断，剩下的永远抓不到 | 每篇都推进水位线，截断后剩余文章 mid 更小，下次被当成"已过边界" | 首抓期间水位线先攒着，hit_limit 时保持为空，下一轮继续从当天开始 |
@@ -434,11 +434,13 @@ chown 给 Termux uid(10173) → 清 `__pycache__` → 调 `/data/adb/service.d/0
 | 组不完整 | 任意一张没确认 → 本轮 `completed=False`，`prefix_mid/init_floor_mid` 都不动，下一轮从顶部重扫 |
 | 组结算 · 继续 | 组完整且 `cur_mid > prefix_mid`：继续扫下一组（更旧） |
 | 组结算 · 停止 | 组完整且 `cur_mid <= prefix_mid`（到达上次完整前缀）：停止并 `prefix_mid=本轮第一组mid` |
+| 组开始 · 提前停止 | 新组 `cur_mid < prefix_mid` 时，该组及更旧内容已在上次完整前缀内，直接停止，不再逐篇扫描 |
 | 到达初始化 floor | 组完整且 `cur_mid < init_floor_mid`：停止；`prefix_mid` 最多推进到本轮第一组 |
 | 列表到底 | 最后一组完整才按完成：初始化时 `floor=最旧组`；日常 `prefix=max(旧prefix, 本轮第一组)` |
 | 单轮篇数 | **没有上限**：删除 `max_n`/`max_per_run`；只受 `run_timeout_min`（默认 12 分钟）限制 |
-| 未完成 | 超时 / 页面没加载 / 取数失败 / 身份未确认 → `completed=False`、`hit_limit=1`，prefix/floor 保持不变；web 层 20~50 分钟后补扫 |
-| 空转退避 | 未完成且 `new==0`：连续 3 次按失败退避 30 分钟，3 次后顺延明天；有新增则正常补扫 |
+| 未完成 | 超时 / 页面没加载 / 取数失败 / 身份未确认 → `completed=False`、`hit_limit=1`，prefix/floor 保持不变 |
+| 补扫 | 未完成且 `new>0`：20~50 分钟后补扫，直到抓完 |
+| 空转退避 | 未完成且 `new==0`：按 `retry_minutes` 退避；连续 3 次仍无进展则顺延到明天并提示人工检查 |
 | 通道熔断 | 连续 3 次点开都拿不到文章页且本轮一张页面都没拿到 → 返回 error（检查 inspector） |
 | 水位展示 | 完成一轮后用本轮最大 `(mid, idx)` 更新 `max_mid/max_idx`，仅给 UI/记录看，不参与判定 |
 | 正文 | 每篇打开时从 `#js_content` 取 `content_text/content_html`；图片 `data-src` 换成绝对 `src`；RSS 用 `content:encoded` |
@@ -522,28 +524,28 @@ BOOT_COMPLETED 并执行了 `~/.termux/boot/00-werss.sh`（logcat：`Executed fi
 | 启动报缺少 ui.html | 路径指向 HOME 而不是包目录 |
 | 重启后 Address already in use | Termux 用户杀不掉 root 进程，要 su pkill |
 
-## 14. 当前进度快照（2026-10-26 建立，2026-11-29 刷新数据）
+## 14. 当前进度快照（2026-10-26 建立，2026-12-02 刷新）
 
 ### 14.1 一句话
 
-全链路已经在手机上闭环：5 个公众号由手机端 App 定时抓，产出每号一个 `rss.xml`，局域网可订阅；
-服务器版代码完整保留、随时可用，但日常跑在手机上。
+全链路已经在手机上闭环：5 个公众号由手机端 APK（`com.expost.werss`）定时抓，产出每号一个 `rss.xml`，
+通过 Cloudflare Worker 发布公开 RSS；服务器版和 Termux 版代码已归档到 `backup/`，仅作参考。
 
 ### 14.2 两套代码的分工
 
-| | 服务器版 | 手机端（日常在用） |
+| | 服务器版（归档） | 手机 APK（当前主线） |
 |---|---|---|
-| 代码 | `werss/` + `scripts/` | `mobile/` + 复用同一份 `werss/` 包 |
-| 运行位置 | 服务器 192.168.2.210（Debian，Celeron N2940） | 手机 /data/data/com.termux/files/home/werss_app |
+| 代码 | `backup/server/werss/` + `scripts/` | `apk/src/`（Java）+ `backup/phone/mobile/`（Python 引擎） |
+| 运行位置 | 服务器 192.168.2.210（Debian，Celeron N2940） | 手机 `/data/data/com.expost.werss/files/app/` |
 | 驱动设备 | adb over WiFi（192.168.2.189:5555） | 本机 root shell（`su -c`） |
-| OCR | RapidOCR（默认，可切 lite） | ocr_lite（numpy + scipy + onnxruntime） |
+| OCR | RapidOCR（默认，可切 lite） | ocr_lite（numpy + onnxruntime） |
 | 调度 | `werss.scheduler` tick + systemd timer | 进程内 60s 循环 |
-| 界面 | 无 | http://127.0.0.1:8765（手机浏览器） |
-| 状态 | 完整保留可用 | 生产使用中 |
+| 界面 | 无 | 原生 Android（Java）+ 本机 HTTP API（127.0.0.1:18765） |
+| 状态 | 归档，仅参考 | 生产使用中 |
 
-两边共享 `werss/discover.py`、`article.py`、`store.py`、`rss.py`、`profiles.py`，
-导航/取数/存库逻辑只有一份（手机端靠 `scripts/deploy_mobile.sh` 同步）。
-但**抓取状态机（初始化 3 组 / prefix+floor / 组完整判定）目前只在 `mobile/engine.py`**，
+两边共享 `werss/discover.py`、`article.py`、`store.py`、`rss.py`、`profiles.py`（归档在
+`backup/server/werss/`，APK 构建时打进 `bootstrap.tar.gz`）。导航/取数/存库逻辑只有一份。
+**抓取状态机（初始化 3 组 / prefix+floor / 组完整判定）只在 `backup/phone/mobile/engine.py`**，
 服务器版 `werss/run.py` 仍是旧的 `known_streak` 逻辑，两边行为不一致，不能直接互换。
 
 ### 14.3 功能清单（手机端）
@@ -555,32 +557,32 @@ BOOT_COMPLETED 并执行了 `~/.termux/boot/00-werss.sh`（logcat：`Executed fi
 | 严格模式 | 完成 | 唯一模式：不按标题/日期/旧水位线跳过，所有候选都点开确认 mid/idx |
 | 首次初始化 | 完成 | 只完整抓最近 3 次更新，第 4 组只做边界确认；之后 prefix/floor 推进 |
 | 群发多篇 | 完成 | 自动点「余下 N 篇」展开；同 mid 按 idx 去重 |
-| 拟人阅读 | 完成 | 阅读深度 50/30/20（读完/读一半/扫两眼），时长按字数+随机推导 |
+| 拟人阅读 | 完成 | 新文阅读深度 50/30/20（读完/读一半/扫两眼）；已入库旧文翻 1~2 下（约 10~22% 屏）再返回，不再秒退 |
 | 拟人滚动 | 完成 | 列表小步慢滑、正文大步快滑，步长/时长都随机 |
 | 定时调度 | 完成 | 每号每天按一个或多个时间排期，±90min 抖动，不跳过当天，错过 >6h 顺延 |
-| 补跑 | 完成 | 不按篇数截断；一次扫到 prefix/floor/到底。只有超时/通道异常/返回失败才重试 |
-| 失败退避 | 完成 | 任务报错或“一张文章页都打不开” → 30 分钟重试，连续 3 次顺延到明天，UI 标红 |
+| 补跑 | 完成 | 未完成且有新增：20~50 分钟后继续；不按篇数截断 |
+| 失败/空转退避 | 完成 | 任务报错，或未完成且 0 新增 → 按 `retry_minutes` 退避；连续 3 次顺延到明天，UI 标红 |
 | 通道异常提醒 | 完成 | 连续点开拿不到文章页时：Web UI 顶部持久红色横幅（`alert.json`，通道恢复后自动消失）+ 三组振动/白灯闪；首次立即提醒、持续失效每 3 小时再提醒一次。Python/ADB 的 `cmd notification post` 不可用，APK 改由 Python 显式广播给 NotificationReceiver 发通知 |
-| Web UI | 完成 | 增删改号、立即抓取、测试抓取、状态、抓取记录、已入库文章、日志 |
+| 原生界面 | 完成 | 增删改号、立即抓取、测试抓取、状态、抓取记录、已入库文章、日志；数据走本机 HTTP API |
 | RSS 输出 | 完成 | /feed/<slug>.xml，局域网只读；带 `content:encoded` 全文 |
-| GitHub 发布 | 完成 | 每次抓完把 `feed/<slug>/rss.xml` 映射为 `<公众号名>.xml`，`pull --rebase` + commit + push 到 `Expost/wxrss`；无变化不提交；失败不影响抓取 |
-| 开机自启 | 完成 | Magisk service.d，冷启动 ~30s 后服务可用 |
-| 一键部署 | 完成 | `scripts/deploy_mobile.sh`：push + 清缓存 + 重启 + 探活 |
+| Cloudflare 发布 | 完成 | 每次抓完把 `feed/<slug>/rss.xml` POST 到 Worker（`publish_url`，Bearer token）；失败只写日志，不影响抓取 |
+| 开机自启/保活 | 完成 | 前台服务 + Java supervisor；Python 退出或健康检查连续失败时自动重启 |
+| 构建/安装 | 完成 | `apk/scripts/build_apk.sh` → `apk/build/werss.apk`；`adb install -r` |
 
-### 14.4 数据现状（2026-12-01 00:33 手机端快照，差评已完成初始化）
+### 14.4 数据现状（2026-12-02 01:07 APK 快照，5 个号均已完成初始化）
 
 | 公众号 | 已存 | 水位线 (mid.idx) | prefix/floor | 每天计划 | 下次执行 |
 |---|---|---|---|---|---|
-| 果壳 | 113 | 2652384351.1 | 0 / 0（待初始化） | 09:30 | 12-01 09:20 |
-| 丁香医生 | 129 | 2658097281.1 | 0 / 0（待初始化） | 10:20 | 12-01 10:11 |
-| 差评X.PIN | 108 | 2654711577.3 | 2654711577 / 2654711169（已初始化） | 13:10 | 12-03 12:58 |
-| L先生说 | 6 | 2247488999.1 | 2247488999 / 2247488996（已初始化） | 16:40 | 12-02 16:51 |
-| 越女事务所 | 22 | 2247516264.1 | 0 / 0（待初始化） | 21:05 | 12-01 21:10 |
+| 果壳 | 120 | 2652384370.3 | 2652384370 / 2652384351 | 09:30 | 12-02 10:10 |
+| 丁香医生 | 137 | 2658097452.4 | 2658097452 / 2658097281 | 10:20 | 12-02 10:35 |
+| 差评X.PIN | 118 | 2654711762.6 | 2654711762 / 2654711169 | 13:10 | 12-03 11:48 |
+| L先生说 | 6 | 2247488999.1 | 2247488999 / 2247488996 | 16:40 | 12-02 18:01 |
+| 越女事务所 | 22 | 2247516264.1 | 2247516264 / 2247516252 | 21:05 | 12-02 20:48 |
 
-数据来源：手机 `GET /api/state` + `werss_app/werss.db`。差评X.PIN 和 L先生说已用新状态机跑完首次初始化：
-差评打开 14 篇、新增 5 篇（prefix=2654711577 / floor=2654711169）；L先生说打开 9 篇、新增 0 篇，
-补齐了 3 篇正文（prefix=2247488999 / floor=2247488996）。其余 3 个号仍待初始化。
-仓库里的 `werss.db` / `feed/` 仍是服务器版副本。
+数据来源：手机 `GET /api/state` + `/data/data/com.expost.werss/files/app/werss.db`。
+5 个号都已完成首次初始化；12-02 差评补齐了 `mid=2654711762` 的第 6 篇并扫描完成，
+库内 118 篇，prefix=2654711762。
+仓库里的 `werss.db` / `feed/` 仍是服务器版旧副本，不是手机库。
 
 ### 14.5 历史修掉的问题（2026-10 ~ 11，按优先级）
 
@@ -646,9 +648,9 @@ BOOT_COMPLETED 并执行了 `~/.termux/boot/00-werss.sh`（logcat：`Executed fi
   直接返回 `error`（提示检查 inspector），不再把 `max_n*4+8` 轮 × 20 秒超时全部耗完。
 - `mobile/web.py`：未扫描完时区分收尾——
   - `new>0`：有进展，按原逻辑 20~50 分钟后补跑；
-  - `new==0` 且 `page_fails>0 且 pages_ok==0`：一张文章页都打不开，走失败退避
-    （30 分钟后再试，连续 3 次顺延到明天，写入 `fails.json`，UI 标红）；
-  - `new==0` 但页面能打开/有文章未确认：仍按 20~50 分钟补跑（见 14.5.4），不把文章拖到明天。
+  - `new==0`：无论是通道打不开，还是某张卡片一直确认不了，都按 `retry_minutes`
+    退避（默认 30 分钟，连续 3 次顺延到明天，写入 `fails.json`，UI 标红）。
+    这样不会因为 OCR 误读「余下 N 篇」或单张卡片异常而无限补跑。
 - 「库内 N 篇」改用 `st.count()`，不再显示 `articles(limit=50)` 的截断值。
 - 回归测试：`tests/test_watermark.py` 增加「通道全挂 3 次后报错且水位线不动」「能拿到页面时不误触发熔断」，共 12 个用例。
 - 通道异常提醒（`mobile/web.py` + `ui.html`）：`run_account` 返回 `page_fails>0 且 pages_ok==0` 时写入
@@ -708,14 +710,17 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
 | 到顶/到底/OCR 缓存改用逐像素 blake2b 摘要 | 24x32 二值指纹可能把“中间”与“到顶/到底”判成同一屏，导致少扫；逐像素摘要不会误判 |
 | 边界：有新增时 2 篇更早即停；本轮还没有新增时放宽到 6 篇；首抓同样 | 防止多篇置顶旧文挡在时间线前面，提前收工导致新文永远抓不到 |
 | 认不出卡片也只小步翻，取消 70~80% 大跳 | 整屏封面后面可能还有新文章；小步翻给 OCR 多次机会，宁可多滚几次 |
-| 无进展退避只在 `page_fails>0 且 pages_ok==0` 时启用 | 通道正常但没新增/有文章没确认时仍 20~50 分钟补跑，不能把一篇文章拖到明天 |
+| 无进展退避对 `new==0` 一律启用（2026-12-02） | 只对 `page_fails>0 且 pages_ok==0` 退避时，OCR「余下 N 篇」误读/单卡确认失败会导致每 20~50 分钟无限重跑；现在连续 3 次无进展就顺延到明天 |
 | `/json` 超时恢复 1.2s | 慢响应丢一次轮询就可能少一个页面，稳定性优先 |
 
 代价：无新增的一轮最多多点 6 篇边界旧文；按标题跳过只作为可选的速度模式。
 回归测试 28 个（18 水位线/严格模式 + 3 提醒 + 7 视觉/导航），
 含“两篇置顶旧文不挡新文”“首抓同样”“严格模式会点开已知卡片”“空屏不做大跳”。
 
-### 14.5.5 2026-11-30 GitHub 自动发布
+### 14.5.5 2026-11-30 GitHub 自动发布（历史，已被 Cloudflare 取代）
+
+> 2026-12-01 起 `mobile/publish.py` 改为 POST 到 Cloudflare Worker，不再用 git/ssh。
+> 下面是当时的 GitHub 方案记录，仅作历史。
 
 目标：手机生成的 XML 直接进 `git@github.com:Expost/wxrss.git`（远端已有 19 个以中文公众号名命名的 XML）。
 
@@ -828,24 +833,22 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
 
 | 要做的事 | 命令 / 入口 |
 |---|---|
-| 打开 App（Termux） | 手机浏览器 http://127.0.0.1:8765（可添加到主屏幕） |
-| 打开 App（APK） | 桌面 werss / `adb shell am start -n com.expost.werss/.MainActivity` |
-| 阅读器订阅 | http://192.168.2.189:8765/feed/<slug>.xml |
-| 改完代码发布 | `scripts/deploy_mobile.sh`（默认 192.168.2.189:5555） |
-| 重启服务 | `su -c "sh /data/adb/service.d/00-werss.sh"` |
-| 看这次抓了什么 | Web UI「抓取记录」→ 点开某一次；或 `GET /api/runs?id=` |
-| 看某号已入库 | Web UI 卡片上的「记录」；或 `GET /api/articles?slug=` |
-| 看系统日志 | Web UI 底部「系统日志」；或 `~/web.log`、`GET /api/log` |
-| 看通道异常提醒 | Web UI 顶部红色横幅；或 `GET /api/state` 的 `alert` 字段、`~/alert.json` |
-| 强制重抓某号 | Web UI「立刻抓取」（走完整流程并入库） |
-| 只测不存 | Web UI「测试」（只取最新 N 篇，不写库） |
+| 打开 App | 桌面 werss / `adb shell am start -n com.expost.werss/.MainActivity` |
+| 阅读器订阅 | https://werss-feeds.tpxkldh.workers.dev/feeds/<slug>.xml |
+| 改完 Python 代码 | 构建 `apk/scripts/build_apk.sh` 后 `adb install -r apk/build/werss.apk`；或临时 push 到 `/data/data/com.expost.werss/files/app/` 后重启 Python |
+| 重启服务 | `adb shell su -c "kill \$(pidof python3.14)"`（Java supervisor 自动拉起） |
+| 看这次抓了什么 | App「抓取记录」→ 点开某一次；或 `GET /api/runs?id=` |
+| 看某号已入库 | App 账号卡片上的「记录」；或 `GET /api/articles?slug=` |
+| 看系统日志 | App「系统日志」；或 `/data/data/com.expost.werss/files/app/web.log`、`GET /api/log` |
+| 看通道异常提醒 | App 顶部红色横幅；或 `GET /api/state` 的 `alert` 字段、`files/app/alert.json` |
+| 强制重抓某号 | App「立刻抓取」（走完整流程并入库） |
+| 只测不存 | App「测试」（只取最新 N 篇，不写库） |
 | 查 WebView 调试通道 | `su -c "cat /proc/net/unix \| grep devtools"`；微信 socket 的 `/json/version` 应为 `Chrome/142`，`/json/list` 能列出 `mp.weixin.qq.com/s?` |
 | 重开 inspector | 微信里打开 `http://debugxweb.qq.com/?inspector=true`（清数据/迁移后必做一次） |
-| 看分组状态 | 手机 `sqlite3 werss_app/werss.db "select slug,prefix_mid,init_floor_mid from accounts"`；均为 0 表示下次运行会初始化 |
-| 看发布仓库/提交 | 手机 `~/wxrss`；`git -C ~/wxrss log --oneline -5` |
-| 手动补发一次 | 手机 `python -m mobile.cli run <名称> --slug <slug>`（会写 feed 并发布） |
-| 关闭自动发布 | 手机 `config.json` 加 `"publish_enabled": false`，重启服务 |
-| 发布失败排查 | `~/web.log` 搜「发布」；手动 `cd ~/wxrss && git pull --rebase --autostash && git push origin main` |
+| 看分组状态 | `adb shell su -c "sqlite3 /data/data/com.expost.werss/files/app/werss.db 'select slug,prefix_mid,init_floor_mid from accounts'"`；均为 0 表示下次运行会初始化 |
+| 手动补发一次 | `POST /api/run {"name":"<名称>"}`（APK 内本机 API，会写 feed 并发布） |
+| 关闭自动发布 | `config.json` 加 `"publish_enabled": false`，重启服务 |
+| 发布失败排查 | `/data/data/com.expost.werss/files/app/web.log` 搜「发布」；检查 `publish_url` / `publish_token` 和 Worker 日志 |
 
 ### 14.7 已知限制
 
@@ -856,7 +859,8 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
    Web UI 持久红色横幅 + 三组振动/白灯闪（见 14.3）。
 3. **微信改版即失效**：所有坐标/activity 名/layout 都基于 8.0.63 实测，微信一升级就要重新校准。
    A-Z 索引、底部 tab、卡片结构三处最敏感。
-4. **Termux:Boot 只作兜底**：真起服务的是 Magisk service.d（原因见 13 节）。
+4. **APK 保活**：前台服务常驻低优先级通知；Java supervisor 每 10 秒探 `/api/health`，
+   Python 退出或连续 3 次无响应会自动重启。系统极端省电/杀后台时仍可能被停，需允许自启动。
 5. **同名公众号风险**：导航靠列表里的精确 / 归一化 / 包含（名字 ≥4 字）三级名字匹配，若存在同名号会点错，
    靠进主页后的标题校验兜住（会报「当前页面不是 X」）。
 6. **WebView 调试开关会丢**：`debugxweb` 只跨微信进程重启保留；微信清数据/数据迁移/恢复后需要重新打开一次。
@@ -869,9 +873,8 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
    已用“最近标题片段排序 + 当前屏屏蔽 + 滚动解除”压低，但不保证只开一次。不会丢文章，只消耗单轮预算，靠补跑收敛。
 9. **旧文章正文不回溯**：`content_html` 只在新抓取的文章、或已存在但之后被重新点开的文章上补；
    更早的行没有正文。需要全量回填时另写一次性任务逐篇打开。
-10. **GitHub 发布依赖手机环境**：git 是从 Termux deb 解包安装的（不在 dpkg 数据库，Termux 包升级
-   可能覆盖/丢失）；SSH 复用本机 `id_rsa`（无口令）并硬编码 `/system/bin/ssh` +
-   `env -u LD_LIBRARY_PATH`；`wxrss` 克隆在 `~/wxrss`。Termux 清数据/重置后需要重新配置。
+10. **Cloudflare 发布依赖 token**：`config.json` 的 `publish_url` / `publish_token` 必须与 Worker
+    一致；token 泄露后要在 Worker 侧轮换并同步手机配置。发布失败只写日志，不影响本地抓取/RSS。
 
 ### 14.8 下一步（可选，未排期）
 

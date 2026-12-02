@@ -9,6 +9,7 @@
 | [TESTING.md](TESTING.md) | 测试规则、历史回归测试、健康检查与 supervisor |
 | [REVIEW.md](REVIEW.md) | 历史审查记录和风险清单 |
 | [DEVELOPMENT_HISTORY.md](DEVELOPMENT_HISTORY.md) | 按轮次记录的开发过程（原 README 全文） |
+| [HUMANIZE_REVIEW.md](HUMANIZE_REVIEW.md) | 拟人逻辑 review 与待决定事项（暂不改代码） |
 
 历史代码：
 
