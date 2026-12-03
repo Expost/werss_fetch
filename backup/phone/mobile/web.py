@@ -98,7 +98,7 @@ def load_cfg() -> dict:
     if CONFIG.exists():
         return json.loads(CONFIG.read_text(encoding="utf-8"))
     return {"accounts": [], "jitter_min": 90, "retry_minutes": 30,
-            "gap_min": 25, "gap_max": 90, "run_timeout_min": 12}
+            "gap_min": 25, "gap_max": 90, "run_timeout_min": 20}
 
 
 def save_cfg(cfg: dict) -> None:
@@ -332,7 +332,7 @@ def worker_loop():
             if job.kind == "test":
                 name, count = job.title, int(job.params.get("count", 3))
                 rows = engine.latest(dev, v, name, count, log=job.add,
-                                     budget_sec=float(cfg.get("run_timeout_min", 12)) * 60)
+                                     budget_sec=float(cfg.get("run_timeout_min", 20)) * 60)
                 job.result = [{"title": r["title"], "time": r["publish_text"], "url": r["url"]} for r in rows]
                 job.summary = f"取到 {len(rows)} 篇"
                 _clear_alert()      # 测试抓取能打开文章页，说明通道正常
@@ -346,7 +346,7 @@ def worker_loop():
                 st.ensure_account(acc["slug"], acc["name"])
                 res = engine.run_account(dev, v, st, acc["name"], acc["slug"],
                                          log=job.add,
-                                         budget_sec=float(cfg.get("run_timeout_min", 12)) * 60,
+                                         budget_sec=float(cfg.get("run_timeout_min", 20)) * 60,
                                          full_text=bool(cfg.get("fetch_full_text", True)))
                 job.result = res
                 _track_channel(acc, res)

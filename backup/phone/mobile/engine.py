@@ -516,15 +516,18 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
                                 if _same_title(c.title, anchor["ocr"])
                                 or _same_title(c.title, anchor["title"])), None)
             if anchor_card is None:
-                if anchor_misses < 5:
-                    log(f"  当前屏没找到上次的卡（锚点 mid={anchor['mid']}.{anchor['idx']}），向上回滚")
+                # 微信从文章返回后列表位置经常已经变了；只向上找一个屏幕。
+                # 找不到就立即回退全局候选，避免每篇浪费 5 次回滚 + OCR，
+                # 把 12 分钟预算耗光。
+                if anchor_misses < 1:
+                    log(f"  当前屏没找到上次的卡（锚点 mid={anchor['mid']}.{anchor['idx']}），向上回滚一次")
                     scroll_back(dev, w, h)
                     anchor_misses += 1
                     last_more = None
                     tried_cards.clear()
-                    time.sleep(random.uniform(0.4, 0.9))
+                    time.sleep(random.uniform(0.3, 0.6))
                     continue
-                log("  连续回滚仍找不到锚点，回退到全局候选")
+                log("  锚点仍不在当前屏，回退到全局候选")
                 anchor = None
                 anchor_misses = 0
             else:
