@@ -658,10 +658,14 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/publish":
             cfg = load_cfg()
             self._json({
-                "mode": "http",
+                "mode": "git" if cfg.get("git_repo") else "http",
+                "repo": cfg.get("git_repo", ""),
+                "branch": cfg.get("git_branch", "main"),
+                "path": cfg.get("git_path", "{name}.xml"),
                 "url": cfg.get("publish_url", ""),
                 "enabled": bool(cfg.get("publish_enabled", False)),
                 "has_token": bool(cfg.get("publish_token")),
+                "has_git_token": bool(cfg.get("git_token")),
             })
             return
         if u.path == "/api/settings":
@@ -749,12 +753,31 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/accounts":
                 self._json(self.accounts_action(data))
             elif u.path == "/api/publish":
+                mode = (data.get("mode") or "").strip().lower()
+                repo = (data.get("repo") or "").strip()
+                cfg = load_cfg()
+                if mode == "git" or repo:
+                    if not repo:
+                        self._json({"error": "repo 必填"}, 400)
+                        return
+                    branch = (data.get("branch") or "main").strip() or "main"
+                    path = (data.get("path") or "{name}.xml").strip() or "{name}.xml"
+                    cfg["git_repo"] = repo
+                    cfg["git_branch"] = branch
+                    cfg["git_path"] = path
+                    git_token = (data.get("git_token") or "").strip()
+                    if git_token:
+                        cfg["git_token"] = git_token
+                    cfg["publish_enabled"] = bool(data.get("enabled", True))
+                    save_cfg(cfg)
+                    self._json({"ok": True, "mode": "git", "has_git_token": bool(cfg.get("git_token"))})
+                    return
                 url = (data.get("url") or "").strip().rstrip("/")
                 token = (data.get("token") or "").strip()
                 if url and not (url.startswith("https://") or url.startswith("http://")):
                     self._json({"error": "publish_url 必须是 http(s) URL"}, 400)
                     return
-                cfg = load_cfg()
+                cfg.pop("git_repo", None)
                 cfg["publish_enabled"] = bool(data.get("enabled"))
                 cfg["publish_url"] = url
                 if token:

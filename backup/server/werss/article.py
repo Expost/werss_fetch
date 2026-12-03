@@ -46,6 +46,36 @@ JS_EXTRACT = r"""(() => {
     contentHtml = clone.innerHTML.trim();
   }
 
+  // 文字消息（type 9）的正文不在 DOM 的 #js_content 里：DOM 只有分享预览，
+  // 完整文本由 window.cgiDataNew.text_page_info.content 提供。预览末尾通常带
+  // 「…」或内容明显更短，这时用完整文本覆盖。
+  let textPage = '';
+  try {
+    const tp = window.cgiDataNew && window.cgiDataNew.text_page_info;
+    if (tp && tp.content) textPage = String(tp.content);
+  } catch (e) {}
+  const previewOnly = contentEl && (
+    contentEl.querySelector('.share_notice') || contentEl.querySelector('#js_text_desc') ||
+    (contentText && contentText.endsWith('…') && textPage.length > contentText.length)
+  );
+  if (textPage && (!contentEl || previewOnly || textPage.length > contentText.length * 1.5)) {
+    const ta = document.createElement('textarea');
+    ta.innerHTML = textPage;
+    const decoded = (ta.value || textPage).replace(/\r\n?/g, '\n');
+    const tmp = document.createElement('div');
+    tmp.innerHTML = decoded.split('\n').join('<br>');
+    tmp.querySelectorAll('script,style,iframe,noscript').forEach(e => e.remove());
+    tmp.querySelectorAll('img').forEach(im => {
+      let u = im.getAttribute('data-src') || im.getAttribute('data-original') || im.getAttribute('src') || '';
+      if (u) { try { u = new URL(u, location.href).href; } catch (e) {} im.setAttribute('src', u); }
+    });
+    tmp.querySelectorAll('a[href]').forEach(el => {
+      try { el.setAttribute('href', new URL(el.getAttribute('href'), location.href).href); } catch (e) {}
+    });
+    contentHtml = tmp.innerHTML.trim();
+    contentText = (tmp.innerText || tmp.textContent || '').trim();
+  }
+
   // 图文消息没有正式标题：og:title 往往就是整段正文（还带字面量 \n）。
   // 此时标题留空，交给 Python 从 contentText 生成短标题；正文不要被当成标题塞进 RSS。
   const titleLooksLikeContent = !titleEl && (

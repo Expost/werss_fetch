@@ -1,6 +1,7 @@
-"""把手机本地的 feed XML 发布到 Cloudflare Worker 源站。
+"""把手机本地的 feed XML 发布到 GitHub 或 HTTP 源站。
 
-只保留 HTTP 上传：不再有 git 仓库、pull/commit/push。
+配置了 git_repo 时走 GitHub Contents API，不 clone 仓库；
+否则保留原来的 HTTP POST（Cloudflare / 自有服务器）作为回退。
 发布失败不影响抓取结果，只写日志；下一轮重试。
 """
 from __future__ import annotations
@@ -26,6 +27,10 @@ def publish(account_name: str, feed_path: Path, log, slug: str | None = None,
     cfg = config if config is not None else _load_config()
     if not cfg.get("publish_enabled", False):
         log("发布跳过：publish_enabled=false")
+        return
+    if (cfg.get("git_repo") or "").strip():
+        from .publish_git import publish as publish_git
+        publish_git(account_name, feed_path, log, slug=slug, config=cfg)
         return
     base = (cfg.get("publish_url") or "").rstrip("/")
     token = cfg.get("publish_token") or ""

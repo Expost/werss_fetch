@@ -565,7 +565,7 @@ BOOT_COMPLETED 并执行了 `~/.termux/boot/00-werss.sh`（logcat：`Executed fi
 | 通道异常提醒 | 完成 | 连续点开拿不到文章页时：Web UI 顶部持久红色横幅（`alert.json`，通道恢复后自动消失）+ 三组振动/白灯闪；首次立即提醒、持续失效每 3 小时再提醒一次。Python/ADB 的 `cmd notification post` 不可用，APK 改由 Python 显式广播给 NotificationReceiver 发通知 |
 | 原生界面 | 完成 | 增删改号、立即抓取、测试抓取、状态、抓取记录、已入库文章、日志；数据走本机 HTTP API |
 | RSS 输出 | 完成 | /feed/<slug>.xml，局域网只读；带 `content:encoded` 全文 |
-| Cloudflare 发布 | 完成 | 每次抓完把 `feed/<slug>/rss.xml` POST 到 Worker（`publish_url`，Bearer token）；失败只写日志，不影响抓取 |
+| 发布 | 完成 | 配了 `git_repo` 走 GitHub Contents API（PAT，不 clone）；否则 POST 到 `publish_url`（Bearer token）；失败只写日志 |
 | 开机自启/保活 | 完成 | 前台服务 + Java supervisor；Python 退出或健康检查连续失败时自动重启 |
 | 构建/安装 | 完成 | `apk/scripts/build_apk.sh` → `apk/build/werss.apk`；`adb install -r` |
 
@@ -873,8 +873,9 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
    已用“最近标题片段排序 + 当前屏屏蔽 + 滚动解除”压低，但不保证只开一次。不会丢文章，只消耗单轮预算，靠补跑收敛。
 9. **旧文章正文不回溯**：`content_html` 只在新抓取的文章、或已存在但之后被重新点开的文章上补；
    更早的行没有正文。需要全量回填时另写一次性任务逐篇打开。
-10. **Cloudflare 发布依赖 token**：`config.json` 的 `publish_url` / `publish_token` 必须与 Worker
-    一致；token 泄露后要在 Worker 侧轮换并同步手机配置。发布失败只写日志，不影响本地抓取/RSS。
+10. **发布依赖 token**：GitHub 模式用 `git_repo` + `git_token`（Fine-grained PAT，Contents 读写）；
+    HTTP 模式用 `publish_url` + `publish_token`。Token 泄露后要立即轮换并同步手机配置。发布失败只写日志，
+    不影响本地抓取/RSS。
 
 ### 14.8 下一步（可选，未排期）
 

@@ -137,17 +137,21 @@ class Store:
             if not row:
                 return False
             new_title = (art.get("title") or "").strip() or (row["title"] or "")
+            old_content = row["content_html"] or ""
             content = art.get("content_html") or ""
-            set_content = bool(content) and not (row["content_html"] or "")
+            # 早期文字消息只存到 share_notice 预览；重新打开后拿到完整正文时覆盖。
+            preview_only = old_content.startswith("<div class=\"share_notice") or "share_notice" in old_content[:300]
+            set_content = bool(content) and (
+                not old_content or (preview_only and len(content) > len(old_content))
+            )
             set_title = bool(new_title) and new_title != (row["title"] or "")
             if not (set_content or set_title):
                 return False
             cur = c.execute(
                 """UPDATE articles
-                   SET title=?,
-                       content_html=CASE WHEN content_html IS NULL OR content_html='' THEN ? ELSE content_html END
+                   SET title=?, content_html=?
                    WHERE guid=?""",
-                (new_title, content if set_content else "", guid),
+                (new_title, content if set_content else old_content, guid),
             )
             return cur.rowcount > 0
 

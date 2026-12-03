@@ -42,7 +42,7 @@ README.md
 - 计划时间带随机抖动，默认 ±90 分钟，不按天跳过
 - 记录每篇文章的发布时间、抓取时间和 URL
 - 文章全文可选写入 RSS
-- Cloudflare Worker 发布 RSS
+- GitHub PAT（Contents API，不 clone）或 HTTP 源站发布 RSS
 - 前台服务 + Java supervisor：
   - Python 退出或健康检查连续失败时自动重启
   - 崩溃/调试异常发高优先级通知
@@ -122,17 +122,42 @@ adb install -r apk/build/werss.apk
 - 同一个时间多个号到期时串行执行，不会并发操作微信
 - 一个号结束后，下一个号开始前会按账号间隔随机等待
 
-### 设置 → 发布到网站
+### 发布：GitHub PAT（不 clone）或 HTTP
 
-填写 Cloudflare Worker 的发布地址和 token：
+`publish.py` 支持两种后端，优先看 `config.json` 里的 `git_repo`：
 
-```text
-Worker 地址: https://<worker>.workers.dev/api/feeds
-上传 token: 和 Worker 的 UPLOAD_TOKEN 相同
-启用发布: 勾选
+**GitHub Contents API（推荐，不 clone 仓库）**
+
+```json
+{
+  "publish_enabled": true,
+  "git_repo": "Expost/wxrss",
+  "git_branch": "main",
+  "git_path": "{name}.xml",
+  "git_token": "github_pat_xxx"
+}
 ```
 
-保存后下一次抓取完成就会自动上传对应 RSS。
+- `git_repo` 支持 `owner/repo`、`https://github.com/owner/repo`、`git@github.com:owner/repo.git`
+- `git_token` 用 Fine-grained PAT，权限 `Contents: Read and write`
+- `git_path` 默认 `{name}.xml`，支持 `{name}` 和 `{slug}`
+- 不会 clone；每次只对当前 feed 调用 Contents API，未变化不产生 commit
+
+**HTTP 源站（Cloudflare / 自有服务器）**
+
+```json
+{
+  "publish_enabled": true,
+  "publish_url": "https://stock.213312.xyz/api/feeds",
+  "publish_token": "..."
+}
+```
+
+设置页目前只暴露 HTTP 字段；Git 模式可直接改 `config.json`，或调用本机 API：
+
+```bash
+curl -X POST http://127.0.0.1:18765/api/publish   -H 'Content-Type: application/json'   -d '{"mode":"git","repo":"Expost/wxrss","branch":"main","path":"{name}.xml","git_token":"github_pat_xxx","enabled":true}'
+```
 
 ### 设置 → 抓取
 
