@@ -153,7 +153,7 @@ adb install -r apk/build/werss.apk
 }
 ```
 
-设置页目前只暴露 HTTP 字段；Git 模式可直接改 `config.json`，或调用本机 API：
+设置页现在同时支持 HTTP 和 GitHub 仓库字段；也可以直接改 `config.json` 或调用本机 API：
 
 ```bash
 curl -X POST http://127.0.0.1:18765/api/publish   -H 'Content-Type: application/json'   -d '{"mode":"git","repo":"Expost/wxrss","branch":"main","path":"{name}.xml","git_token":"github_pat_xxx","enabled":true}'

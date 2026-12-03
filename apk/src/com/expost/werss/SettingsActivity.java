@@ -22,6 +22,11 @@ public class SettingsActivity extends Activity {
     private EditText pubUrl;
     private EditText pubToken;
     private CheckBox pubEnabled;
+    private CheckBox pubGit;
+    private EditText pubRepo;
+    private EditText pubGitToken;
+    private EditText pubBranch;
+    private EditText pubPath;
     private TextView fullStatus;
     private TextView pubStatus;
     private EditText jitterInput;
@@ -118,6 +123,27 @@ public class SettingsActivity extends Activity {
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         pubToken.setBackground(Ui.bordered(this, Ui.SURFACE, Ui.LINE, 8));
         group2.addView(pubToken, fieldLp());
+
+        pubGit = Ui.check(this, "使用 GitHub 仓库发布（PAT，不 clone）");
+        group2.addView(pubGit);
+        group2.addView(label("Git 仓库（owner/repo）"));
+        pubRepo = Ui.input(this, "例如 Expost/wxrss", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        pubRepo.setBackground(Ui.bordered(this, Ui.SURFACE, Ui.LINE, 8));
+        group2.addView(pubRepo, fieldLp());
+        group2.addView(label("Git PAT（留空则不修改）"));
+        pubGitToken = Ui.input(this, "github_pat_...", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        pubGitToken.setBackground(Ui.bordered(this, Ui.SURFACE, Ui.LINE, 8));
+        group2.addView(pubGitToken, fieldLp());
+        group2.addView(label("分支"));
+        pubBranch = Ui.input(this, "main", "main", InputType.TYPE_CLASS_TEXT);
+        pubBranch.setBackground(Ui.bordered(this, Ui.SURFACE, Ui.LINE, 8));
+        group2.addView(pubBranch, fieldLp());
+        group2.addView(label("文件路径模板"));
+        pubPath = Ui.input(this, "{name}.xml", "{name}.xml", InputType.TYPE_CLASS_TEXT);
+        pubPath.setBackground(Ui.bordered(this, Ui.SURFACE, Ui.LINE, 8));
+        group2.addView(pubPath, fieldLp());
         pubEnabled = Ui.check(this, "启用发布");
         group2.addView(pubEnabled);
         pubStatus = Ui.text(this, "", 12, Ui.MUTED, false);
@@ -197,9 +223,16 @@ public class SettingsActivity extends Activity {
                 }
                 if (fp != null) {
                     pubUrl.setText(fp.optString("url", ""));
+                    pubRepo.setText(fp.optString("repo", ""));
+                    pubBranch.setText(fp.optString("branch", "main"));
+                    pubPath.setText(fp.optString("path", "{name}.xml"));
+                    pubGit.setChecked("git".equals(fp.optString("mode", "http")));
                     pubEnabled.setChecked(fp.optBoolean("enabled", false));
+                    boolean hasToken = "git".equals(fp.optString("mode", "http"))
+                            ? fp.optBoolean("has_git_token", false)
+                            : fp.optBoolean("has_token", false);
                     pubStatus.setText("模式 " + fp.optString("mode", "http") + " · "
-                            + (fp.optBoolean("has_token", false) ? "已保存 token" : "未保存 token"));
+                            + (hasToken ? "已保存 token" : "未保存 token"));
                 }
                 loaded = true;
             });
@@ -256,19 +289,39 @@ public class SettingsActivity extends Activity {
     }
 
     private void savePublish() {
+        boolean git = pubGit.isChecked();
         String url = pubUrl.getText().toString().trim();
         String token = pubToken.getText().toString().trim();
+        String repo = pubRepo.getText().toString().trim();
+        String gitToken = pubGitToken.getText().toString().trim();
+        String branch = pubBranch.getText().toString().trim();
+        String path = pubPath.getText().toString().trim();
         boolean enabled = pubEnabled.isChecked();
         new Thread(() -> {
             try {
-                JSONObject r = Api.post("/api/publish", new JSONObject()
-                        .put("url", url).put("token", token).put("enabled", enabled));
+                JSONObject body = new JSONObject();
+                if (git) {
+                    if (repo.isEmpty()) {
+                        runOnUiThread(() -> Toast.makeText(this, "Git 仓库不能为空",
+                                Toast.LENGTH_SHORT).show());
+                        return;
+                    }
+                    body.put("mode", "git").put("repo", repo)
+                            .put("branch", branch.isEmpty() ? "main" : branch)
+                            .put("path", path.isEmpty() ? "{name}.xml" : path)
+                            .put("enabled", enabled);
+                    if (!gitToken.isEmpty()) body.put("git_token", gitToken);
+                } else {
+                    body.put("url", url).put("token", token).put("enabled", enabled);
+                }
+                JSONObject r = Api.post("/api/publish", body);
                 runOnUiThread(() -> {
                     if (r.has("error")) {
                         Toast.makeText(this, r.optString("error"), Toast.LENGTH_SHORT).show();
                         return;
                     }
                     pubToken.setText("");
+                    pubGitToken.setText("");
                     Toast.makeText(this, "发布设置已保存", Toast.LENGTH_SHORT).show();
                     load();
                 });
