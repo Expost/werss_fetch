@@ -842,3 +842,19 @@ web 层 `_plan_next` 只看 `hit_limit`，不管有没有进展都 20~50 分钟�
   1. 锚点找不到时不再回滚，直接回退全局候选；只有当前屏没有候选/需要展开「余下」时才下滑。
   2. 整屏指纹裁剪从顶部 6% 提高到 9%，避开状态栏时间/网速；仍然只做整帧完全一致才复用 OCR。
 - 真机验证：L先生说运行不再出现「向上回滚一次」，直接识别并打开下一篇。
+
+### 2026-12-04 第二十七轮：返回转场帧导致 hash 不一致
+
+- 用 `debug_capture=true` 在真机 `latest` 流程里记录点开前/返回后的截图和摘要。
+- 第一轮日志：
+  `before c44aa165...` -> `after ec3ef557... equal=False`；两张图差异 53 万像素，
+  返回后的截图是**左列表、右文章**的返回动画中间帧，不是文章内容变化。
+- 原因：`back_to_profile()` 只轮询 `current_activity()`；activity 已经变成
+  `ContactInfoUI`，但微信的返回转场还没结束，立刻截图就会得到转场帧。
+- 修复：`back_to_profile(..., v=v)` 在 activity 到达后等待连续两帧屏幕摘要一致
+  （至少 0.8s）再返回；所有调用点都传入 `v`，返回后的 OCR/锚点不再看转场帧。
+- 复测同一条 `latest` 流程：
+  `before 09217305...` / `after 09217305... equal=True`；整图差异只剩状态栏
+  （y=13~60），裁剪顶部 9% 后 hash 完全一致。
+- 调试开关：配置 `debug_capture=true` 时把前后截图写到 `$WERSS_HOME/debug_hash/`，
+  日志输出 `[hash-debug] before/after`；默认关闭。

@@ -20,6 +20,14 @@ from . import cdp_local
 TZ = timezone(timedelta(hours=8))   # 手机上没有 tzdata，固定东八区
 
 
+def _debug_capture() -> bool:
+    try:
+        home = Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app"))
+        return bool(json.loads((home / "config.json").read_text(encoding="utf-8")).get("debug_capture", False))
+    except Exception:
+        return False
+
+
 def _tkey(s: str) -> str:
     """标题归一化：全半角、空格、标点、大小写都不算。"""
     s = unicodedata.normalize("NFKC", s or "")
@@ -333,8 +341,12 @@ def scroll_to_top(dev, v, w: int, h: int, tries: int = 8, log=None,
     return False
 
 
-def back_to_profile(dev, timeout: float = 8.0, tries: int = 3, log=None, deadline: float | None = None) -> bool:
-    """从文章页退回公众号主页。偶尔 BACK 一次回不到（中间夹了视频/浮层），多退几次。"""
+def back_to_profile(dev, timeout: float = 8.0, tries: int = 3, log=None, deadline: float | None = None, v=None) -> bool:
+    """从文章页退回公众号主页。偶尔 BACK 一次回不到（中间夹了视频/浮层），多退几次。
+
+    activity 变成 ContactInfoUI 时返回动画还没结束，立刻截图会拍到「左列表、右文章」
+    的转场帧；必须等两帧指纹一致再交给上层。传入 v 才启用等待。
+    """
     for i in range(tries):
         if deadline is not None and time.time() >= deadline:
             return False
@@ -344,6 +356,21 @@ def back_to_profile(dev, timeout: float = 8.0, tries: int = 3, log=None, deadlin
             until = min(until, deadline)
         while time.time() < until:
             if "ContactInfoUI" in dev.current_activity():
+                if v is None:
+                    return True
+                t0 = time.time()
+                last = None
+                stable = 0
+                while time.time() < until:
+                    sig = v.screen_hash()
+                    if sig == last:
+                        stable += 1
+                        if stable >= 2 and time.time() - t0 >= 0.8:
+                            return True
+                    else:
+                        stable = 0
+                        last = sig
+                    time.sleep(0.3)
                 return True
             time.sleep(0.4)
         if log:
@@ -411,6 +438,9 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
     last_more = None
     blank = 0
     anchor = None
+    debug = _debug_capture()
+    debug_seq = 0
+    debug_tag = None
 
     def _process(data: dict) -> None:
         nonlocal new, scan_max
@@ -579,6 +609,19 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
 
         log("  候选：" + "、".join(c.title[:10] for c in cands[:3]))
         card = cands[0]
+        debug_tag = None
+        if debug:
+            debug_seq += 1
+            debug_tag = f"{time.strftime('%H%M%S')}_{debug_seq:02d}"
+            try:
+                dbg = Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app")) / "debug_hash"
+                dbg.mkdir(parents=True, exist_ok=True)
+                img = getattr(v, "_last_image", None)
+                if img is not None:
+                    img.save(dbg / f"{debug_tag}_before.png")
+                log(f"[hash-debug] before {screen_sig.hex()[:16]} seq={debug_tag}")
+            except Exception as e:
+                log(f"[hash-debug] save before failed: {e}")
         if screen_sig:
             tried_cards.append((screen_sig, card.y))
         log(f"点开：{card.title[:26]}")
@@ -593,7 +636,7 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             else:
                 pre_unresolved = True
             log("  文章页没加载出来，返回列表")
-            if not back_to_profile(dev, log=log, deadline=deadline):
+            if not back_to_profile(dev, log=log, deadline=deadline, v=v):
                 log("回不到公众号主页，结束本次（本轮不推进水位线）")
                 break
             if page_fails >= 3 and pages_ok == 0:
@@ -626,7 +669,7 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             else:
                 pre_unresolved = True
             log("  取不到有效信息，跳过这篇")
-            if not back_to_profile(dev, log=log, deadline=deadline):
+            if not back_to_profile(dev, log=log, deadline=deadline, v=v):
                 log("回不到公众号主页，结束本次（本轮不推进水位线）")
                 break
             continue
@@ -658,7 +701,7 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
                 if store.has(data.get("guid") or ""):
                     blocked_titles.add(_tkey(data.get("title") or ""))
                 log(f"  组 mid={cur_mid} 只看到 {len(cur_idxs)}/{cur_expected} 篇，回滚找剩余")
-                if not back_to_profile(dev, log=log, deadline=deadline):
+                if not back_to_profile(dev, log=log, deadline=deadline, v=v):
                     log("回不到公众号主页，结束本次（本轮不推进水位线）")
                     break
                 # 刚才打开的是下一组，剩余卡片在当前组、通常在屏幕上方；
@@ -671,7 +714,7 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
                 time.sleep(random.uniform(0.6, 1.2))
                 continue
             if _finish_group(not cur_unresolved):
-                if not back_to_profile(dev, log=log, deadline=deadline):
+                if not back_to_profile(dev, log=log, deadline=deadline, v=v):
                     log("回不到公众号主页，结束本次（本轮不推进水位线）")
                 break
             cur_mid = data["mid"]
@@ -693,7 +736,7 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             store.set_group_state(slug, prefix_mid, init_floor)
             log(f"  组 mid={cur_mid} 已在上次完整前缀 {prefix_mid} 内，停止")
             completed = True
-            if not back_to_profile(dev, log=log, deadline=deadline):
+            if not back_to_profile(dev, log=log, deadline=deadline, v=v):
                 log("回不到公众号主页，结束本次（本轮不推进水位线）")
                 completed = False
             break
@@ -704,7 +747,7 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             if card.title.strip():
                 blocked_titles.add(_tkey(card.title))
             log(f"  同一篇（mid={data['mid']}.{data['idx']}），跳过")
-            if not back_to_profile(dev, log=log, deadline=deadline):
+            if not back_to_profile(dev, log=log, deadline=deadline, v=v):
                 log("回不到公众号主页，结束本次（本轮不推进水位线）")
                 break
             continue
@@ -715,9 +758,19 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
         if data.get("title"):
             blocked_titles.add(_tkey(data["title"]))
 
-        if not back_to_profile(dev, log=log, deadline=deadline):
+        if not back_to_profile(dev, log=log, deadline=deadline, v=v):
             log("回不到公众号主页，结束本次（本轮不推进水位线）")
             break
+        if debug and debug_tag:
+            try:
+                after_sig = v.screen_hash()
+                dbg = Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app")) / "debug_hash"
+                img = getattr(v, "_last_image", None)
+                if img is not None:
+                    img.save(dbg / f"{debug_tag}_after.png")
+                log(f"[hash-debug] after {after_sig.hex()[:16]} equal={after_sig == screen_sig} seq={debug_tag}")
+            except Exception as e:
+                log(f"[hash-debug] save after failed: {e}")
 
     # 列表到底：最后一组也要结算
     if bottom and not completed:
@@ -777,6 +830,9 @@ def latest(dev, v, name: str, count: int = 3, log=None, budget_sec: float = 600.
     seen_key: set[tuple[int, int]] = set()
     last_more = None
     blank = 0
+    debug = _debug_capture()
+    debug_seq = 0
+    debug_tag = None
     for _ in range(count * 5):
         if len(out) >= count:
             break
@@ -810,6 +866,19 @@ def latest(dev, v, name: str, count: int = 3, log=None, budget_sec: float = 600.
             continue
         blank = 0
         card = cards[0]
+        debug_tag = None
+        if debug:
+            debug_seq += 1
+            debug_tag = f"{time.strftime('%H%M%S')}_{debug_seq:02d}"
+            try:
+                dbg = Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app")) / "debug_hash"
+                dbg.mkdir(parents=True, exist_ok=True)
+                img = getattr(v, "_last_image", None)
+                if img is not None:
+                    img.save(dbg / f"test_{debug_tag}_before.png")
+                log(f"[hash-debug] before {screen_sig.hex()[:16]} seq=test_{debug_tag}")
+            except Exception as e:
+                log(f"[hash-debug] save before failed: {e}")
         if screen_sig:
             used_cards.append((screen_sig, card.y))
         log(f"点开：{card.title[:26]}")
@@ -824,19 +893,29 @@ def latest(dev, v, name: str, count: int = 3, log=None, budget_sec: float = 600.
         try:
             data = extract(dev, page, "tmp")
         except Exception:
-            back_to_profile(dev, deadline=deadline)
+            back_to_profile(dev, deadline=deadline, v=v)
             continue
         if not valid(data, name):
             log("  取不到有效信息，跳过这篇")
-            back_to_profile(dev, deadline=deadline)
+            back_to_profile(dev, deadline=deadline, v=v)
             continue
         if (data["mid"], data["idx"]) in seen_key:
-            back_to_profile(dev, deadline=deadline)
+            back_to_profile(dev, deadline=deadline, v=v)
             continue
         seen_key.add((data["mid"], data["idx"]))
         out.append(data)
         read_article(v, dev, page, mood=0.6, deadline=deadline, stats=data)
-        back_to_profile(dev, log=log, deadline=deadline)
+        ok = back_to_profile(dev, log=log, deadline=deadline, v=v)
+        if debug and debug_tag:
+            try:
+                after_sig = v.screen_hash()
+                dbg = Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app")) / "debug_hash"
+                img = getattr(v, "_last_image", None)
+                if img is not None:
+                    img.save(dbg / f"test_{debug_tag}_after.png")
+                log(f"[hash-debug] after {after_sig.hex()[:16]} equal={after_sig == screen_sig} back={ok} seq=test_{debug_tag}")
+            except Exception as e:
+                log(f"[hash-debug] save after failed: {e}")
     out.sort(key=lambda x: x.get("publish_ts") or 0, reverse=True)
     log(f"取到 {len(out)} 篇")
     return out
