@@ -28,6 +28,10 @@ public class SettingsActivity extends Activity {
     private EditText pubBranch;
     private EditText pubPath;
     private TextView fullStatus;
+    private CheckBox remoteOcr;
+    private EditText remoteOcrUrl;
+    private EditText remoteOcrToken;
+    private TextView remoteOcrStatus;
     private TextView pubStatus;
     private EditText jitterInput;
     private EditText retryInput;
@@ -75,6 +79,29 @@ public class SettingsActivity extends Activity {
                 new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT));
         body.addView(group1, bodyLp());
+
+        body.addView(section("远程 OCR"));
+        LinearLayout groupOcr = group();
+        remoteOcr = Ui.check(this, "使用远程 OCR 服务");
+        groupOcr.addView(remoteOcr);
+        groupOcr.addView(label("OCR 服务地址"));
+        remoteOcrUrl = Ui.input(this, "https://www.imatbk.com/ocr", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        remoteOcrUrl.setBackground(Ui.bordered(this, Ui.SURFACE, Ui.LINE, 8));
+        groupOcr.addView(remoteOcrUrl, fieldLp());
+        groupOcr.addView(label("OCR token（留空则不修改）"));
+        remoteOcrToken = Ui.input(this, "Bearer token", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        remoteOcrToken.setBackground(Ui.bordered(this, Ui.SURFACE, Ui.LINE, 8));
+        groupOcr.addView(remoteOcrToken, fieldLp());
+        remoteOcrStatus = Ui.text(this, "", 12, Ui.MUTED, false);
+        remoteOcrStatus.setPadding(0, 0, 0, Ui.dp(this, 8));
+        groupOcr.addView(remoteOcrStatus);
+        groupOcr.addView(Ui.button(this, "保存远程 OCR 设置", Ui.PRIMARY, Color.WHITE,
+                        v -> saveRemoteOcr()),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+        body.addView(groupOcr, bodyLp());
 
         body.addView(section("调度"));
         LinearLayout groupSched = group();
@@ -217,6 +244,10 @@ public class SettingsActivity extends Activity {
                     retryInput.setText(fmtNum(fs.optDouble("retry_minutes", 30)));
                     gapMinInput.setText(fmtNum(fs.optDouble("gap_min", 25)));
                     gapMaxInput.setText(fmtNum(fs.optDouble("gap_max", 90)));
+                    remoteOcr.setChecked(fs.optBoolean("remote_ocr_enabled", false));
+                    remoteOcrUrl.setText(fs.optString("remote_ocr_url", ""));
+                    remoteOcrStatus.setText(fs.optBoolean("has_remote_ocr_token", false)
+                            ? "已保存 OCR token" : "未保存 OCR token");
                     schedStatus.setText("当前抖动 ±" + fmtNum(fs.optDouble("jitter_min", 90))
                             + " 分钟 · 间隔 " + fmtNum(fs.optDouble("gap_min", 25))
                             + "~" + fmtNum(fs.optDouble("gap_max", 90)) + " 秒");
@@ -280,6 +311,37 @@ public class SettingsActivity extends Activity {
                     } else {
                         Toast.makeText(this, "抓取设置已保存", Toast.LENGTH_SHORT).show();
                     }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "保存失败：" + e.getMessage(),
+                        Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    private void saveRemoteOcr() {
+        String url = remoteOcrUrl.getText().toString().trim();
+        String token = remoteOcrToken.getText().toString().trim();
+        boolean enabled = remoteOcr.isChecked();
+        if (enabled && url.isEmpty()) {
+            Toast.makeText(this, "远程 OCR 地址不能为空", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new Thread(() -> {
+            try {
+                JSONObject body = new JSONObject()
+                        .put("remote_ocr_enabled", enabled)
+                        .put("remote_ocr_url", url);
+                if (!token.isEmpty()) body.put("remote_ocr_token", token);
+                JSONObject r = Api.post("/api/settings", body);
+                runOnUiThread(() -> {
+                    if (r.has("error")) {
+                        Toast.makeText(this, r.optString("error"), Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    remoteOcrToken.setText("");
+                    Toast.makeText(this, "远程 OCR 设置已保存", Toast.LENGTH_SHORT).show();
+                    load();
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "保存失败：" + e.getMessage(),

@@ -676,6 +676,9 @@ class Handler(BaseHTTPRequestHandler):
                 "retry_minutes": cfg.get("retry_minutes", 30),
                 "gap_min": cfg.get("gap_min", 25),
                 "gap_max": cfg.get("gap_max", 90),
+                "remote_ocr_enabled": bool(cfg.get("remote_ocr_enabled", False)),
+                "remote_ocr_url": cfg.get("remote_ocr_url", ""),
+                "has_remote_ocr_token": bool(cfg.get("remote_ocr_token")),
             })
             return
         if u.path == "/api/job":
@@ -788,6 +791,16 @@ class Handler(BaseHTTPRequestHandler):
                 cfg = load_cfg()
                 if "fetch_full_text" in data:
                     cfg["fetch_full_text"] = bool(data.get("fetch_full_text"))
+                if "remote_ocr_enabled" in data:
+                    cfg["remote_ocr_enabled"] = bool(data.get("remote_ocr_enabled"))
+                if "remote_ocr_url" in data:
+                    url = (data.get("remote_ocr_url") or "").strip().rstrip("/")
+                    if url and not (url.startswith("https://") or url.startswith("http://")):
+                        self._json({"error": "remote_ocr_url 必须是 http(s) URL"}, 400)
+                        return
+                    cfg["remote_ocr_url"] = url
+                if data.get("remote_ocr_token"):
+                    cfg["remote_ocr_token"] = str(data.get("remote_ocr_token")).strip()
                 for key, lo, hi in (("jitter_min", 0, 360),
                                     ("retry_minutes", 1, 1440),
                                     ("gap_min", 0, 600),

@@ -538,7 +538,7 @@ BOOT_COMPLETED 并执行了 `~/.termux/boot/00-werss.sh`（logcat：`Executed fi
 | 代码 | `backup/server/werss/` + `scripts/` | `apk/src/`（Java）+ `backup/phone/mobile/`（Python 引擎） |
 | 运行位置 | 服务器 192.168.2.210（Debian，Celeron N2940） | 手机 `/data/data/com.expost.werss/files/app/` |
 | 驱动设备 | adb over WiFi（192.168.2.189:5555） | 本机 root shell（`su -c`） |
-| OCR | RapidOCR（默认，可切 lite） | ocr_lite（numpy + onnxruntime） |
+| OCR | RapidOCR（默认，可切 lite） | 本地 ocr_lite，可切远程 RapidOCR（`www.imatbk.com/ocr`） |
 | 调度 | `werss.scheduler` tick + systemd timer | 进程内 60s 循环 |
 | 界面 | 无 | 原生 Android（Java）+ 本机 HTTP API（127.0.0.1:18765） |
 | 状态 | 归档，仅参考 | 生产使用中 |

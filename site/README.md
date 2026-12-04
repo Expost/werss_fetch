@@ -18,6 +18,16 @@ Cloudflare `workers.dev` 在手机网络下 TLS 被重置，现改为自有服�
 
 旧 Cloudflare Worker 方案保留在本目录作参考，不再是当前发布路径。
 
+## OCR 服务（www.imatbk.com/ocr）
+
+- 代码：`/home/ghost/ocr-service/server.py`（本目录 `ocr_service.py`）
+- 运行：systemd `werss-ocr.service`，uv 环境 `/home/ghost/rapid-latest`
+- 端口：`127.0.0.1:3390`
+- Caddy：`www.imatbk.com` 下 `handle /ocr*` 反向代理
+- 鉴权：`Authorization: Bearer <WERSS_OCR_TOKEN>`
+- 输入：原始 PNG/JPEG body
+- 输出：`{"ok":true,"items":[...],"elapsed_ms":n}`
+
 ## 部署
 
 ```bash

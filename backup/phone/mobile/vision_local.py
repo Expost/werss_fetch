@@ -11,6 +11,7 @@ from pathlib import Path
 from werss import ocr_lite
 
 from .device import LocalDevice
+from . import remote_ocr
 
 
 class LocalVision:
@@ -63,6 +64,18 @@ class LocalVision:
             sig = self._hash_image(img)
             if self._ocr_cache is not None and self._ocr_cache[0] == sig:
                 return self._ocr_cache[1]
+        if remote_ocr.enabled():
+            remote_items = remote_ocr.read(img)
+            if remote_items is not None:
+                items = remote_items
+                if ox or oy:
+                    for it in items:
+                        it.left += ox; it.right += ox
+                        it.top += oy; it.bottom += oy
+                if sig is not None:
+                    self._ocr_cache = (sig, items)
+                return items
+            # 远程失败时静默回退本地 LiteOCR，抓取不能因此中断。
         items = ocr_lite.read(img)
         if ox or oy:
             for it in items:

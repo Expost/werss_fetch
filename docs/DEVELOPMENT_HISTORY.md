@@ -819,3 +819,16 @@ web 层 `_plan_next` 只看 `hit_limit`，不管有没有进展都 20~50 分钟�
 - 差评真机验证（23:07~23:15）：打开 14 篇，`扫描完成`，prefix 前进到 `2654712025`。
 - 果壳真机验证（23:16~23:26）：打开 17 篇，`扫描完成`，prefix 前进到 `2652384692`。
 - 根因不是组判定，而是锚点回滚把 12 分钟预算耗光；两次验证都在 8~10 分钟内收工。
+
+### 2026-12-04 第二十五轮：RapidOCR 版本对比 + 远程 OCR
+
+- 在 ngz 服务器用 uv 建 `/home/ghost/rapid-latest`，安装 RapidOCR 1.4.4（Python 3.11）。
+- 同一批 12 张截图（6 张微信 + 6 张 App）：
+  - RapidOCR 1.2.3：平均 1.29s/张，App 42 个文本块，微信 14~18 个
+  - RapidOCR 1.4.4：平均 2.10s/张，App 46 个文本块，微信 46~47 个
+  - 新版慢约 1.6 倍，但小字/通讯录索引识别明显更完整，选择新版。
+- 部署 `werss-ocr.service`：`/home/ghost/ocr-service/server.py`，uv 运行 RapidOCR 1.4.4，
+  Caddy `www.imatbk.com/ocr*` 反向代理到 `127.0.0.1:3390`，Bearer token 鉴权。
+- 手机 `vision_local.py` 增加远程 OCR，配置 `remote_ocr_enabled/url/token`；
+  远程失败自动回退本地 LiteOCR。
+- 真机验证：L先生说运行期间 ngz 收到多次 `POST /ocr 200`，抓取 `扫描完成`。

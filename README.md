@@ -122,6 +122,16 @@ adb install -r apk/build/werss.apk
 - 同一个时间多个号到期时串行执行，不会并发操作微信
 - 一个号结束后，下一个号开始前会按账号间隔随机等待
 
+### 设置 → 远程 OCR
+
+可以关闭手机本地 OCR，改用服务器上的 RapidOCR：
+
+- 服务地址：`https://www.imatbk.com/ocr`
+- Token：Bearer token
+- 设置后每次 `LocalVision.read()` 先把截图 POST 到远程，失败自动回退本地 LiteOCR
+
+服务端是 `site/ocr_service.py`，用 uv + RapidOCR 1.4.4，Caddy `/ocr` 反向代理。
+
 ### 发布：GitHub PAT（不 clone）或 HTTP
 
 `publish.py` 支持两种后端，优先看 `config.json` 里的 `git_repo`：
