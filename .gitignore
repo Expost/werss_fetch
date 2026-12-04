@@ -30,3 +30,5 @@ apk/assets/bootstrap.tar.gz
 apk/build/
 dist/
 site/wrangler.toml
+
+site/.env

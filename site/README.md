@@ -18,15 +18,54 @@ Cloudflare `workers.dev` 在手机网络下 TLS 被重置，现改为自有服�
 
 旧 Cloudflare Worker 方案保留在本目录作参考，不再是当前发布路径。
 
-## OCR 服务（www.imatbk.com/ocr）
+## OCR 服务（Docker Compose）
 
-- 代码：`/home/ghost/ocr-service/server.py`（本目录 `ocr_service.py`）
-- 运行：systemd `werss-ocr.service`，uv 环境 `/home/ghost/rapid-latest`
-- 端口：`127.0.0.1:3390`
-- Caddy：`www.imatbk.com` 下 `handle /ocr*` 反向代理
-- 鉴权：`Authorization: Bearer <WERSS_OCR_TOKEN>`
-- 输入：原始 PNG/JPEG body
-- 输出：`{"ok":true,"items":[...],"elapsed_ms":n}`
+OCR 服务作为项目的一部分，使用 RapidOCR 1.4.4，提供 HTTP 识别接口。
+
+```bash
+cd site
+cp .env.example .env
+# 编辑 .env，设置 WERSS_OCR_TOKEN
+docker compose -f docker-compose.ocr.yml up -d --build
+```
+
+服务默认只发布到 `127.0.0.1:3390`，请用 Caddy 反代到 HTTPS：
+
+```caddy
+www.example.com {
+    handle /ocr* {
+        request_body { max_size 12MB }
+        reverse_proxy 127.0.0.1:3390
+    }
+}
+```
+
+接口：
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer $WERSS_OCR_TOKEN" \
+  -H "Content-Type: image/png" \
+  --data-binary @screen.png \
+  https://www.example.com/ocr
+```
+
+返回：
+
+```json
+{"ok": true, "items": [{"text": "...", "score": 0.99, "left": 1, "top": 2, "right": 3, "bottom": 4}], "elapsed_ms": 1200}
+```
+
+健康检查：`GET /health`。
+
+手机 App「设置 → 远程 OCR」填：
+
+- 服务地址：`https://www.example.com/ocr`
+- Token：与 `WERSS_OCR_TOKEN` 相同
+
+请求失败会自动回退手机本地 LiteOCR。
+
+> 旧的 systemd/uv 部署（`/home/ghost/ocr-service`、`werss-ocr.service`）仍保留在 ngz 上作兼容。
 
 ## 部署
 

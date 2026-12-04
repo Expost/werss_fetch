@@ -20,6 +20,7 @@ from rapidocr_onnxruntime import RapidOCR
 
 TOKEN = os.environ.get("WERSS_OCR_TOKEN", "")
 PORT = int(os.environ.get("WERSS_OCR_PORT", "3390"))
+BIND = os.environ.get("WERSS_OCR_BIND", "127.0.0.1")
 MAX_BODY = 12 * 1024 * 1024
 ENGINE = RapidOCR()
 LOCK = threading.Lock()
@@ -100,8 +101,8 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     if not TOKEN:
         raise SystemExit("WERSS_OCR_TOKEN is required")
-    print(f"werss-ocr listening on 127.0.0.1:{PORT}", flush=True)
-    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    print(f"werss-ocr listening on {BIND}:{PORT}", flush=True)
+    ThreadingHTTPServer((BIND, PORT), Handler).serve_forever()
 
 
 if __name__ == "__main__":

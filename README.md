@@ -130,7 +130,8 @@ adb install -r apk/build/werss.apk
 - Token：Bearer token
 - 设置后每次 `LocalVision.read()` 先把截图 POST 到远程，失败自动回退本地 LiteOCR
 
-服务端是 `site/ocr_service.py`，用 uv + RapidOCR 1.4.4，Caddy `/ocr` 反向代理。
+服务端是 `site/ocr_service.py`，自带 Docker Compose 配置（RapidOCR 1.4.4），
+可部署到任意服务器并由 Caddy `/ocr` 反向代理。
 
 ### 发布：GitHub PAT（不 clone）或 HTTP
 
@@ -166,7 +167,9 @@ adb install -r apk/build/werss.apk
 设置页现在同时支持 HTTP 和 GitHub 仓库字段；也可以直接改 `config.json` 或调用本机 API：
 
 ```bash
-curl -X POST http://127.0.0.1:18765/api/publish   -H 'Content-Type: application/json'   -d '{"mode":"git","repo":"Expost/wxrss","branch":"main","path":"{name}.xml","git_token":"github_pat_xxx","enabled":true}'
+curl -X POST http://127.0.0.1:18765/api/publish \
+  -H 'Content-Type: application/json' \
+  -d '{"mode":"git","repo":"Expost/wxrss","branch":"main","path":"{name}.xml","git_token":"github_pat_xxx","enabled":true}' 
 ```
 
 ### 设置 → 抓取

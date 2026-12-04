@@ -1,0 +1,19 @@
+services:
+  ocr:
+    build:
+      context: .
+      dockerfile: Dockerfile.ocr
+    image: werss-ocr:1.4.4
+    restart: unless-stopped
+    environment:
+      WERSS_OCR_TOKEN: ${WERSS_OCR_TOKEN:?set WERSS_OCR_TOKEN in .env or shell}
+      WERSS_OCR_PORT: "3390"
+      WERSS_OCR_BIND: "0.0.0.0"
+    ports:
+      - "127.0.0.1:3390:3390"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3390/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
