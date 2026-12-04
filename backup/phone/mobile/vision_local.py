@@ -35,14 +35,14 @@ class LocalVision:
 
     @staticmethod
     def _hash_image(img):
-        """去掉状态栏和底部导航后的整帧摘要（逐像素）。
+        """去掉状态栏（时间/网速）和底部导航后的整帧摘要（逐像素）。
 
         不用 24x32 二值指纹：那种指纹可能把“滚到中间”和“到顶/到底”判成同一屏，
         一旦误判就会少扫上面的新文章。逐像素摘要只会在画面完全没变时相等，
         用于 OCR 复用、到顶/到底判断都不会误判；代价是 ~10ms。
         """
         w, h = img.size
-        core = img.crop((0, int(h * 0.06), w, int(h * 0.97)))
+        core = img.crop((0, int(h * 0.09), w, int(h * 0.97)))
         return hashlib.blake2b(core.tobytes(), digest_size=16).digest()
 
     def last_hash(self):

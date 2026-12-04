@@ -411,7 +411,6 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
     last_more = None
     blank = 0
     anchor = None
-    anchor_misses = 0
 
     def _process(data: dict) -> None:
         nonlocal new, scan_max
@@ -516,22 +515,12 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
                                 if _same_title(c.title, anchor["ocr"])
                                 or _same_title(c.title, anchor["title"])), None)
             if anchor_card is None:
-                # 微信从文章返回后列表位置经常已经变了；只向上找一个屏幕。
-                # 找不到就立即回退全局候选，避免每篇浪费 5 次回滚 + OCR，
-                # 把 12 分钟预算耗光。
-                if anchor_misses < 1:
-                    log(f"  当前屏没找到上次的卡（锚点 mid={anchor['mid']}.{anchor['idx']}），向上回滚一次")
-                    scroll_back(dev, w, h)
-                    anchor_misses += 1
-                    last_more = None
-                    tried_cards.clear()
-                    time.sleep(random.uniform(0.3, 0.6))
-                    continue
-                log("  锚点仍不在当前屏，回退到全局候选")
+                # 返回列表后微信通常已经回到正确位置，下一篇就在当前屏下方；
+                # 锚点 OCR/标题抖动导致找不到时，不要向上回滚，否则会把
+                # 下一篇滚出视口。直接回退全局候选，让正常下滑逻辑处理。
+                log(f"  当前屏没找到锚点 mid={anchor['mid']}.{anchor['idx']}，回退全局候选")
                 anchor = None
-                anchor_misses = 0
             else:
-                anchor_misses = 0
                 cards = [c for c in cards if c.top > anchor_card.bottom + 2]
 
         normal_cards, suspect_cards = [], []
@@ -723,7 +712,6 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
         _process(data)
         anchor = {"mid": data["mid"], "idx": data["idx"],
                   "ocr": card.title, "title": data.get("title") or ""}
-        anchor_misses = 0
         if data.get("title"):
             blocked_titles.add(_tkey(data["title"]))
 
