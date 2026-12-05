@@ -534,7 +534,7 @@ BOOT_COMPLETED 并执行了 `~/.termux/boot/00-werss.sh`（logcat：`Executed fi
 ### 14.1 一句话
 
 全链路已经在手机上闭环：5 个公众号由手机端 APK（`com.expost.werss`）定时抓，产出每号一个 `rss.xml`，
-通过 Cloudflare Worker 发布公开 RSS；服务器版和 Termux 版代码已归档到 `backup/`，仅作参考。
+通过 GitHub Contents API 发布到仓库；服务器版和 Termux 版代码已归档到 `backup/`，仅作参考。
 
 ### 14.2 两套代码的分工
 
@@ -570,7 +570,7 @@ BOOT_COMPLETED 并执行了 `~/.termux/boot/00-werss.sh`（logcat：`Executed fi
 | 通道异常提醒 | 完成 | 连续点开拿不到文章页时：Web UI 顶部持久红色横幅（`alert.json`，通道恢复后自动消失）+ 三组振动/白灯闪；首次立即提醒、持续失效每 3 小时再提醒一次。Python/ADB 的 `cmd notification post` 不可用，APK 改由 Python 显式广播给 NotificationReceiver 发通知 |
 | 原生界面 | 完成 | 增删改号、立即抓取、测试抓取、状态、抓取记录、已入库文章、日志；数据走本机 HTTP API |
 | RSS 输出 | 完成 | /feed/<slug>.xml，局域网只读；带 `content:encoded` 全文 |
-| 发布 | 完成 | 配了 `git_repo` 走 GitHub Contents API（PAT，不 clone）；否则 POST 到 `publish_url`（Bearer token）；失败只写日志 |
+| 发布 | 完成 | 只走 GitHub Contents API（PAT，不 clone）；失败只写日志 |
 | 开机自启/保活 | 完成 | 前台服务 + Java supervisor；Python 退出或健康检查连续失败时自动重启 |
 | 构建/安装 | 完成 | `apk/scripts/build_apk.sh` → `apk/build/werss.apk`；`adb install -r` |
 
@@ -722,10 +722,10 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
 回归测试 28 个（18 水位线/严格模式 + 3 提醒 + 7 视觉/导航），
 含“两篇置顶旧文不挡新文”“首抓同样”“严格模式会点开已知卡片”“空屏不做大跳”。
 
-### 14.5.5 2026-11-30 GitHub 自动发布（历史，已被 Cloudflare 取代）
+### 14.5.5 2026-11-30 GitHub 自动发布（历史）
 
-> 2026-12-01 起 `mobile/publish.py` 改为 POST 到 Cloudflare Worker，不再用 git/ssh。
-> 下面是当时的 GitHub 方案记录，仅作历史。
+> 2026-12-01 曾短期改走 Cloudflare Worker HTTP；2026-12-05 起只保留 GitHub Contents API。
+> 下面是当时的 GitHub/SSH 方案记录，仅作历史。
 
 目标：手机生成的 XML 直接进 `git@github.com:Expost/wxrss.git`（远端已有 19 个以中文公众号名命名的 XML）。
 
@@ -839,7 +839,7 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
 | 要做的事 | 命令 / 入口 |
 |---|---|
 | 打开 App | 桌面 werss / `adb shell am start -n com.expost.werss/.MainActivity` |
-| 阅读器订阅 | https://werss-feeds.tpxkldh.workers.dev/feeds/<slug>.xml |
+| 阅读器订阅 | `https://raw.githubusercontent.com/<owner>/<repo>/main/<公众号名>.xml` |
 | 改完 Python 代码 | 构建 `apk/scripts/build_apk.sh` 后 `adb install -r apk/build/werss.apk`；或临时 push 到 `/data/data/com.expost.werss/files/app/` 后重启 Python |
 | 重启服务 | `adb shell su -c "kill \$(pidof python3.14)"`（Java supervisor 自动拉起） |
 | 看这次抓了什么 | App「抓取记录」→ 点开某一次；或 `GET /api/runs?id=` |
@@ -853,7 +853,7 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
 | 看分组状态 | `adb shell su -c "sqlite3 /data/data/com.expost.werss/files/app/werss.db 'select slug,prefix_mid,init_floor_mid from accounts'"`；均为 0 表示下次运行会初始化 |
 | 手动补发一次 | `POST /api/run {"name":"<名称>"}`（APK 内本机 API，会写 feed 并发布） |
 | 关闭自动发布 | `config.json` 加 `"publish_enabled": false`，重启服务 |
-| 发布失败排查 | `/data/data/com.expost.werss/files/app/web.log` 搜「发布」；检查 `publish_url` / `publish_token` 和 Worker 日志 |
+| 发布失败排查 | `/data/data/com.expost.werss/files/app/web.log` 搜「发布」；检查 `git_repo` / `git_token` / `git_path` 和 GitHub 仓库权限 |
 
 ### 14.7 已知限制
 
@@ -878,9 +878,8 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
    已用“最近标题片段排序 + 当前屏屏蔽 + 滚动解除”压低，但不保证只开一次。不会丢文章，只消耗单轮预算，靠补跑收敛。
 9. **旧文章正文不回溯**：`content_html` 只在新抓取的文章、或已存在但之后被重新点开的文章上补；
    更早的行没有正文。需要全量回填时另写一次性任务逐篇打开。
-10. **发布依赖 token**：GitHub 模式用 `git_repo` + `git_token`（Fine-grained PAT，Contents 读写）；
-    HTTP 模式用 `publish_url` + `publish_token`。Token 泄露后要立即轮换并同步手机配置。发布失败只写日志，
-    不影响本地抓取/RSS。
+10. **发布依赖 token**：GitHub 模式用 `git_repo` + `git_token`（Fine-grained PAT，Contents 读写）。
+    Token 泄露后要立即轮换并同步手机配置。发布失败只写日志，不影响本地抓取/RSS。
 
 ### 14.8 下一步（可选，未排期）
 

@@ -764,9 +764,9 @@ web 层 `_plan_next` 只看 `hit_limit`，不管有没有进展都 20~50 分钟�
 - Java supervisor 每 10 秒检查 `/api/health`，Python 退出或连续无响应会自动重启并通知
 - 原生「设置 → 调度」可修改 `jitter_min`、`retry_minutes`、`gap_min`、`gap_max`
 - 抓取失败、微信调试通道失效、Python 崩溃时另发高优先级通知；通知里点开直接回到 App
-- 原生界面增加「发布到网站」：填 Worker 的 `publish_url` 和 token；只走 Cloudflare，不再有 git
+- 原生界面增加「发布到网站」：填 `publish_url` 和 token；当时只走 Cloudflare，不再有 git
 - 原生界面增加「抓取设置」：`fetch_full_text` 开关，关闭后新文章不存正文且 RSS 不输出 `content:encoded`
-- 网站部署见 `site/README.md`（一个 Cloudflare Worker + KV，公开读、token 写）
+- 当时的网站部署是一个 Cloudflare Worker + KV；该方案及 `site/` 已在 2026-12-05 移除
 - 构建说明和限制见 `apk/README.md`；构建脚本 `scripts/build_apk.sh`
 - 仍是 root + 微信 8.0.63 + 当前屏幕坐标；没有原生重写 OCR/导航，内部复用 Python 引擎
 - **不要和 Termux 版同时运行**；切换前先停 Termux 服务。APK 首次会复制旧库，之后两套数据各自独立
@@ -774,7 +774,7 @@ web 层 `_plan_next` 只看 `hit_limit`，不管有没有进展都 20~50 分钟�
 ### 2026-12-02 第二十二轮：无进展不再无限补跑
 
 - 核对手机 APK 内 `engine.py` / `web.py` / `run.py` 与工作目录对应文件，MD5 完全一致；
-  文档里的 Termux 路径、GitHub 发布、旧数据快照已更新为 APK + Cloudflare 现状。
+  文档里的 Termux 路径、GitHub 发布、旧数据快照已更新为 APK 现状。
 - `mobile/web.py`：未完成且 `new==0` 时不再只对“一张文章页都打不开”退避。只要本轮 0 新增，
   就按 `retry_minutes` 退避（默认 30 分钟），连续 3 次仍无进展顺延到明天并提示人工检查。
   这样 OCR 误读「余下 N 篇」或单张卡片一直确认不了时，不会每 20~50 分钟无限重跑。

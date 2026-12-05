@@ -2,7 +2,7 @@ services:
   ocr:
     build:
       context: .
-      dockerfile: Dockerfile.ocr
+      dockerfile: Dockerfile
     image: werss-ocr:1.4.4
     restart: unless-stopped
     environment:

@@ -4,7 +4,7 @@
 当前主线是：
 
 - `apk/`：Android 原生界面 + APK 构建
-- `site/`：Cloudflare Worker + KV
+- `ocr/`：可选的远程 OCR 服务
 - `docs/`：开发和运行文档
 
 ## 目录

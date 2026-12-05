@@ -57,5 +57,5 @@ adb shell am start -n com.expost.werss/.MainActivity
 - 前台服务会常驻一条低优先级状态通知，这是 Android 前台服务的系统要求；已改成 W 图标、无声音、无振动、不可展开打扰。
 - 内置运行时约 265MB，APK 约 106MB（0.8.0）；首次解压占用约 280MB。已去掉 scipy/pip，OCR 连通域改为纯 numpy。
 - APK 升级不会自动重解压 `app/` 代码；升级后需要清数据（会丢 APK 自己的库）或后续加版本化 bootstrap。
-- 文章全文/标题/分组的逻辑与 Termux 版完全同一份；发布只走 Cloudflare Worker HTTP，不再有 git，不内置 git/ssh。
+- 文章全文/标题/分组的逻辑与 Termux 版完全同一份；发布只走 GitHub Contents API，不 clone，不内置 git/ssh。
 - 微信版本/屏幕坐标仍是当前 8.0.63 + 1080×2160 校准；换微信版本仍需调整。

@@ -18,4 +18,4 @@
 - `backup/tests/`：旧 Python 回归测试
 
 APK 构建说明单独放在 [../apk/README.md](../apk/README.md)。
-Cloudflare Worker 的部署细节见 [../site/README.md](../site/README.md)。
+远程 OCR 服务的部署见 [../ocr/README.md](../ocr/README.md)。

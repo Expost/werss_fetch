@@ -86,14 +86,14 @@ def publish(account_name: str, feed_path: Path, log, slug: str | None = None,
 
     config keys:
       git_repo: owner/repo or repository URL (required)
-      git_token: PAT with Contents: Read and write (or publish_token fallback)
+      git_token: PAT with Contents: Read and write
       git_branch: default main
       git_path: default "{name}.xml"; supports {name} and {slug}
       git_api_base: override for tests
     """
     cfg = config if config is not None else _load_config()
     repo_raw = (cfg.get("git_repo") or "").strip()
-    token = (cfg.get("git_token") or cfg.get("publish_token") or "").strip()
+    token = (cfg.get("git_token") or "").strip()
     if not repo_raw or not token:
         log("GitHub 发布跳过：未配置 git_repo / git_token")
         return

@@ -1120,22 +1120,20 @@ def worker_loop():
 
 ### 12.4 GitHub 自动发布（手机端）
 
-每次成功抓取写完 `feed/<slug>/rss.xml` 后，`mobile/publish.py` 会把它映射成
-`<公众号名>.xml`，同步到手机上的 `~/wxrss` 克隆并推送：
+每次成功抓取写完 `feed/<slug>/rss.xml` 后，`mobile/publish.py` 调用
+`mobile/publish_git.py`，通过 GitHub Contents API 更新仓库里的一个文件。
 
-```python
-git pull --rebase --autostash          # 先同步远端其他源的更新
-if 去掉 lastBuildDate 后内容相同: return  # 没有新文章就不产生提交
-cp feed/<slug>/rss.xml ~/wxrss/<公众号名>.xml
-git add <公众号名>.xml
-git commit -m "update rss: <公众号名>"
-git push origin main
+```text
+GET /repos/{owner}/{repo}/contents/{path}?ref=main
+  -> 404：PUT 新文件
+  -> 200 且远端 blob SHA == 本地内容 SHA：跳过，不产生 commit
+  -> 200 且内容不同：PUT 带 sha 更新
 ```
 
-- 发布失败只写日志，不影响抓取；本地提交保留，下一轮 pull 后一起推。
-- `config.json` 的 `publish_enabled`（默认 true）可以关闭。
-- 手机环境：git 从 Termux deb 解包安装；SSH 复用本机 key，`core.sshCommand` 用
-  `env -u LD_LIBRARY_PATH /system/bin/ssh -F ~/.ssh/config` 走 `ssh.github.com:443`。
+- 不 clone，不依赖 git/ssh；手机只需要 HTTPS 和 PAT。
+- `config.json` 的 `publish_enabled`（默认 true）可以关闭；未配置 `git_repo` 时跳过。
+- `git_path` 默认 `{name}.xml`，也支持 `{slug}`。
+- 发布失败只写日志，不影响抓取；下一轮会重试。
 
 ---
 
@@ -1172,7 +1170,7 @@ git push origin main
 | 每次只抓到 1 篇 | 看日志里「余下 N 篇」有没有出现 | 没展开群发 |
 | 抓到旧文还在读 | 看「已收录」后是否还调用阅读 | 新旧判断和阅读逻辑耦合了 |
 | 重启后服务没起来 | `logcat \| grep termux` | 自启脚本里 `su` 在开机早期不返回 |
-| GitHub 发布失败 | `~/web.log` 搜「发布」；`cd ~/wxrss && git status` | SSH key/443 配置失效、远端有新提交未 rebase、或 git 被 Termux 包升级覆盖；手动 `git pull --rebase --autostash && git push origin main` |
+| GitHub 发布失败 | `~/web.log` 搜「发布」 | 检查 `git_repo` / `git_token` / `git_path`，PAT 需要 Contents 读写权限 |
 | 局域网 404 | `curl -I http://127.0.0.1:8765/feed/x.xml` | 路径正则、或者 feed 还没生成 |
 
 ---
@@ -1195,7 +1193,7 @@ git push origin main
 | 补跑 | 不再按篇数 | 一次扫到边界/当天末尾；只有超时/异常才重试 |
 | 无进展退避 | 30 分钟，3 次后顺延 | 只有 `page_fails>0 且 pages_ok==0`（一张文章页都打不开），或任务抛错 |
 | 按标题跳过 | `false`（严格模式） | `skip_known_titles`；true 才启用旧的标题匹配跳过，更快但可能漏 |
-| 自动发布 | `true` | `publish_enabled`；每次写完 feed 同步到 `~/wxrss` 并 push |
+| 自动发布 | `true` | `publish_enabled`；每次写完 feed 通过 Contents API 更新 GitHub 仓库 |
 
 ### 15.1 本机实测与已做优化（2026-11-29）
 
@@ -1213,7 +1211,7 @@ git push origin main
 屏幕尺寸缓存、卡片去重改 `(屏幕摘要, 纵向位置)`、已收录屏不再当空屏大跳、主页两次 BACK 回列表、
 CDP socket 列表缓存 + `/json` 超时 1.2s、`read_article` 复用 extract 的统计。
 稳定性：默认严格模式（不按标题跳过）、边界在“本轮无新增”时放宽到 6 篇、首抓同样。
-发布：`feed/<slug>/rss.xml` → `<公众号名>.xml` → `~/wxrss` pull/commit/push；无变化不提交；
+发布：`feed/<slug>/rss.xml` → GitHub Contents API；内容无变化不提交；
 失败只写日志，不影响抓取（见 12.4）。
 实测同一组 2 篇：113.0s → 95.0s（速度参考）；严格模式会多开边界旧文，速度不再是优先项。
 回归测试 28 个。
@@ -1242,7 +1240,7 @@ mobile/                     手机端专有
   cdp_local.py              抽象 socket 连接 + HTTP over unix + 最小 WebSocket
   engine.py                 单号抓取引擎（水位线、边界、阅读、超时）
   web.py                    HTTP 服务 + 任务队列 + 调度 + 抓取记录
-  publish.py                把 feed XML 同步到 ~/wxrss 并 push GitHub
+  publish.py                把 feed XML 通过 Contents API 发布到 GitHub
   ui.html                   移动端界面（单文件，无框架）
   cli.py                    命令行入口（doctor / test / run）
 

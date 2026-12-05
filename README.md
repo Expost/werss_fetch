@@ -11,7 +11,7 @@ APK(原生 UI + root Python)
   ├─ 用 CDP 读取文章标题/链接/正文
   ├─ SQLite 入库
   ├─ 生成 feed/<slug>/rss.xml
-  └─ POST 到 Cloudflare Worker → 公开 RSS 站点
+  └─ GitHub Contents API → 仓库中的 RSS
 ```
 
 ## 当前仓库
@@ -22,7 +22,7 @@ apk/                 当前主线：Android 原生界面、服务、构建脚本
   res/               通知图标等资源
   assets/            内置 Python 运行时 + 模型（构建资产，通常不提交）
   scripts/           build_apk.sh
-site/                Cloudflare Worker + KV
+ocr/                 可选的远程 OCR 服务（RapidOCR + Docker Compose）
 docs/                架构、实现、测试、开发历史
 backup/              旧服务器版和 Termux 手机版，仅参考
 README.md
@@ -42,7 +42,7 @@ README.md
 - 计划时间带随机抖动，默认 ±90 分钟，不按天跳过
 - 记录每篇文章的发布时间、抓取时间和 URL
 - 文章全文可选写入 RSS
-- GitHub PAT（Contents API，不 clone）或 HTTP 源站发布 RSS
+- GitHub PAT（Contents API，不 clone）发布 RSS；后续只保留 GitHub 一种发布方式
 - 前台服务 + Java supervisor：
   - Python 退出或健康检查连续失败时自动重启
   - 崩溃/调试异常发高优先级通知
@@ -126,135 +126,141 @@ adb install -r apk/build/werss.apk
 
 可以关闭手机本地 OCR，改用服务器上的 RapidOCR：
 
-- 服务地址：`https://www.imatbk.com/ocr`
+- 服务地址：`https://www.example.com/ocr`
 - Token：Bearer token
 - 设置后每次 `LocalVision.read()` 先把截图 POST 到远程，失败自动回退本地 LiteOCR
 
-服务端是 `site/ocr_service.py`，自带 Docker Compose 配置（RapidOCR 1.4.4），
-可部署到任意服务器并由 Caddy `/ocr` 反向代理。
+服务端代码在 `ocr/`，自带 Docker Compose 配置（RapidOCR 1.4.4）。
 
-### 发布：GitHub PAT（不 clone）或 HTTP
+#### 在服务器上部署 OCR
 
-`publish.py` 支持两种后端，优先看 `config.json` 里的 `git_repo`：
+服务器需要 Docker 与 Docker Compose。假设仓库在服务器上：
 
-**GitHub Contents API（推荐，不 clone 仓库）**
+```bash
+cd ocr
+cp .env.example .env
+# 生成 token 并写进 .env
+openssl rand -hex 32
+$EDITOR .env
+
+docker compose up -d --build
+```
+
+默认只监听 `127.0.0.1:3390`，用 Caddy/Nginx 反代到 HTTPS。Caddy 配置示例：
+
+```caddy
+www.example.com {
+    handle /ocr* {
+        request_body { max_size 12MB }
+        reverse_proxy 127.0.0.1:3390
+    }
+}
+```
+
+验证：
+
+```bash
+curl https://www.example.com/health
+curl -X POST \
+  -H "Authorization: Bearer $WERSS_OCR_TOKEN" \
+  -H "Content-Type: image/png" \
+  --data-binary @screen.png \
+  https://www.example.com/ocr
+```
+
+然后在 App「设置 → 远程 OCR」填：
+
+- 服务地址：`https://www.example.com/ocr`
+- Token：与 `.env` 里的 `WERSS_OCR_TOKEN` 相同
+
+服务端要求 `WERSS_OCR_TOKEN` 非空；请求失败会自动回退手机本地 OCR。更完整的说明见
+[`ocr/README.md`](ocr/README.md)。
+
+### 发布：GitHub（只支持 GitHub）
+
+发布走 GitHub Contents API，不 clone 仓库。首次配置前需要创建仓库并申请 token。
+
+#### 1. 创建仓库
+
+在 GitHub 新建一个仓库，例如 `wxrss`：
+
+- 建议 **Public**：RSS 阅读器要直接通过 raw URL 读取文件
+- 分支用 `main`
+- 仓库可以为空，不需要预先创建目录或 workflow
+
+发布后的文件默认放在仓库根目录，例如：
+
+```text
+wxrss/
+  guoke.xml
+  果壳.xml
+  机器之心.xml
+```
+
+实际文件名由 `git_path` 模板决定，默认 `{name}.xml`。
+
+#### 2. 申请 Fine-grained personal access token
+
+1. GitHub 右上角头像 → `Settings`
+2. 左侧最下方 → `Developer settings`
+3. `Personal access tokens` → `Fine-grained tokens`
+4. `Generate new token`
+5. 按下面填写：
+
+| 字段 | 值 |
+|---|---|
+| Token name | 例如 `werss-feed` |
+| Expiration | 按需选择，建议 90 天 |
+| Repository access | `Only select repositories`，只选刚创建的仓库 |
+| Permissions → Repository permissions → Contents | `Read and write` |
+| Permissions → Metadata | 自动为 `Read-only` |
+
+生成后复制 `github_pat_...` 开头的 token。token 只显示一次，丢了只能重新生成。
+
+#### 3. 在 APK 中设置
+
+打开 App → 右上角 `⋯` → `设置` → `发布到网站`：
+
+1. 勾选 `使用 GitHub 仓库发布（PAT，不 clone）`
+2. 仓库填 `owner/repo`，例如 `yourname/wxrss`
+3. 分支填 `main`
+4. 路径保留 `{name}.xml`
+5. PAT 填刚生成的 `github_pat_...`
+6. 勾选 `启用发布`
+7. 点 `保存发布设置`
+
+保存后做一次「抓取」或「测试」，日志出现类似下面即表示发布成功：
+
+```text
+GitHub 发布：果壳 -> yourname/wxrss/果壳.xml
+```
+
+也可以直接改 `config.json`：
 
 ```json
 {
   "publish_enabled": true,
-  "git_repo": "Expost/wxrss",
+  "git_repo": "yourname/wxrss",
   "git_branch": "main",
   "git_path": "{name}.xml",
   "git_token": "github_pat_xxx"
 }
 ```
 
+说明：
+
 - `git_repo` 支持 `owner/repo`、`https://github.com/owner/repo`、`git@github.com:owner/repo.git`
-- `git_token` 用 Fine-grained PAT，权限 `Contents: Read and write`
-- `git_path` 默认 `{name}.xml`，支持 `{name}` 和 `{slug}`
-- 不会 clone；每次只对当前 feed 调用 Contents API，未变化不产生 commit
+- `git_path` 支持 `{name}`（公众号名称）和 `{slug}`（英文短名）
+- 不会 clone；每次只对当前 feed 调用 Contents API，内容没变时不会产生 commit
+- 仓库 Public 时，阅读器可以直接订阅：
+  `https://raw.githubusercontent.com/yourname/wxrss/main/<文件名>.xml`
 
-**HTTP 源站（Cloudflare / 自有服务器）**
-
-```json
-{
-  "publish_enabled": true,
-  "publish_url": "https://stock.213312.xyz/api/feeds",
-  "publish_token": "..."
-}
-```
-
-设置页现在同时支持 HTTP 和 GitHub 仓库字段；也可以直接改 `config.json` 或调用本机 API：
-
-```bash
-curl -X POST http://127.0.0.1:18765/api/publish \
-  -H 'Content-Type: application/json' \
-  -d '{"mode":"git","repo":"Expost/wxrss","branch":"main","path":"{name}.xml","git_token":"github_pat_xxx","enabled":true}' 
-```
+> APK 设置页暂时保留旧的自建推送字段；当前服务端只处理 GitHub 仓库模式，等仓库和 token 建好后
+> 再统一收敛设置页。
 
 ### 设置 → 抓取
 
 - `保存文章全文到 RSS`：关闭后只保存标题/时间/链接，RSS 不输出正文
-
-## Cloudflare 站点配置
-
-项目使用 **Workers + KV**，不需要 Pages、R2 或 Access。
-
-```text
-APK → POST /api/feeds/<slug> (Bearer token) → Worker → KV
-读者 → GET /feed/<slug>.xml → Worker → KV
-```
-
-### 方式 A：Wrangler CLI
-
-安装并登录：
-
-```bash
-npm install -g wrangler
-wrangler login
-```
-
-创建 KV：
-
-```bash
-cd site
-cp wrangler.toml.example wrangler.toml
-wrangler kv namespace create FEEDS
-```
-
-把输出的 namespace id 填进 `site/wrangler.toml`：
-
-```toml
-name = "werss-feeds"
-main = "worker.js"
-compatibility_date = "2026-01-01"
-
-[[kv_namespaces]]
-binding = "FEEDS"
-id = "<KV_NAMESPACE_ID>"
-```
-
-部署：
-
-```bash
-wrangler deploy
-```
-
-生成上传 token 并设置为 Worker Secret：
-
-```bash
-openssl rand -hex 32
-wrangler secret put UPLOAD_TOKEN
-```
-
-把 token 和 Worker 地址填进 APK 的「设置 → 发布到网站」。
-
-验证：
-
-```bash
-curl https://<worker>.workers.dev/
-curl https://<worker>.workers.dev/feeds.json
-```
-
-手动上传测试：
-
-```bash
-curl -X POST \
-  -H "Authorization: Bearer <UPLOAD_TOKEN>" \
-  --data-binary @feed/guoke/rss.xml \
-  "https://<worker>.workers.dev/api/feeds/guoke?name=果壳"
-```
-
-### 方式 B：Cloudflare 网页控制台
-
-1. `Workers & Pages → Create application → Worker`
-2. 把 `site/worker.js` 内容粘贴到在线编辑器并 Deploy
-3. `Workers & Pages → KV → Create namespace`
-4. Worker `Settings → Bindings → KV namespace`，变量名填 `FEEDS`
-5. Worker `Settings → Variables and Secrets` 添加 Secret `UPLOAD_TOKEN`
-6. 重新 Deploy，得到 `https://<worker>.workers.dev`
-
-完整说明和常见 401/404/413 错误见 [`site/README.md`](site/README.md)。
 
 ## APK 构建
 
