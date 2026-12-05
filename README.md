@@ -219,20 +219,19 @@ wxrss/
 
 #### 3. 在 APK 中设置
 
-打开 App → 右上角 `⋯` → `设置` → `发布到网站`：
+打开 App → 右上角 `⋯` → `设置` → `发布到 GitHub`：
 
-1. 勾选 `使用 GitHub 仓库发布（PAT，不 clone）`
-2. 仓库填 `owner/repo`，例如 `yourname/wxrss`
-3. 分支填 `main`
-4. 路径保留 `{name}.xml`
-5. PAT 填刚生成的 `github_pat_...`
-6. 勾选 `启用发布`
-7. 点 `保存发布设置`
+1. 仓库填 `owner/repo`，例如 `yourname/wxrss`
+2. 分支填 `main`
+3. 路径保留 `{name}.xml`
+4. PAT 填刚生成的 `github_pat_...`
+5. 勾选 `启用发布`
+6. 点 `保存发布设置`
 
 保存后做一次「抓取」或「测试」，日志出现类似下面即表示发布成功：
 
 ```text
-GitHub 发布：果壳 -> yourname/wxrss/果壳.xml
+GitHub 发布成功：果壳 -> yourname/wxrss/果壳.xml (25e47d719e2e)
 ```
 
 也可以直接改 `config.json`：
@@ -254,9 +253,6 @@ GitHub 发布：果壳 -> yourname/wxrss/果壳.xml
 - 不会 clone；每次只对当前 feed 调用 Contents API，内容没变时不会产生 commit
 - 仓库 Public 时，阅读器可以直接订阅：
   `https://raw.githubusercontent.com/yourname/wxrss/main/<文件名>.xml`
-
-> APK 设置页暂时保留旧的自建推送字段；当前服务端只处理 GitHub 仓库模式，等仓库和 token 建好后
-> 再统一收敛设置页。
 
 ### 设置 → 抓取
 
