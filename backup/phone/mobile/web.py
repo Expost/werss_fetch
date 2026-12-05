@@ -481,6 +481,7 @@ def _schedule_next_future(slug: str, cfg: dict) -> None:
     if not acc:
         return
     st = store.Store(str(DB))
+    st.ensure_account(slug, acc["name"])
     now = datetime.now(TZ)
     day = now.date()
     for _ in range(14):

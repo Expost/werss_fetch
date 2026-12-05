@@ -177,6 +177,10 @@ def initial(name: str) -> str:
     first = name.strip()[:1]
     if not first:
         return ""
+    # 「长」在公众号名里通常读 chang（如「长赢指数投资」），但 pypinyin 默认
+    # 取 zhang，点 Z 会找不到；微信列表按 C 排。
+    if first == "长":
+        return "C"
     if first.isascii():
         c = first.upper()
         return c if "A" <= c <= "Z" else ""
