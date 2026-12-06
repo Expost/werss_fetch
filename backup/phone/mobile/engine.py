@@ -184,8 +184,19 @@ DATE_RE = re.compile(r"(\d{4}\s*年|\d{1,2}\s*月\s*\d{1,2}\s*日|\d{4}-\d{1,2}-
                      r"|今天|昨天|前天|星期|周[一二三四五六日])")
 
 
-def extract(dev, page, slug: str) -> dict:
-    raw = cdp_local.evaluate(dev, page, JS_EXTRACT) or {}
+def extract(dev, page, slug: str, wait_title: float = 8.0) -> dict:
+    # wait_article_page 只要 URL 变成 /s? 就返回；微信的正文是异步渲染的，
+    # 第二个页面起经常先出现模板壳。这里必须等标题/正文和时间到位，不能只取一次。
+    raw = {}
+    until = time.time() + wait_title
+    while time.time() < until:
+        try:
+            raw = cdp_local.evaluate(dev, page, JS_EXTRACT) or {}
+        except Exception:
+            raw = {}
+        if (raw.get("title") or raw.get("content_text")) and (raw.get("publish_text") or raw.get("ct")):
+            break
+        time.sleep(0.7)
     ptext = (raw.get("publish_text") or "").strip()
     if ptext and not DATE_RE.search(ptext):
         ptext = ""          # 取到的是作者名之类，不是发布时间
