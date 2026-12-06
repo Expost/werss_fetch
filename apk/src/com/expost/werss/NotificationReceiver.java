@@ -10,6 +10,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 
+import org.json.JSONObject;
+
 /**
  * 接收 Python 抓取进程的显式广播并发系统通知。
  *
@@ -18,10 +20,23 @@ import android.os.Build;
  */
 public class NotificationReceiver extends BroadcastReceiver {
     static final String ACTION = "com.expost.werss.NOTIFY";
+    static final String ACTION_STOP = "com.expost.werss.STOP";
     static final String CHANNEL = "werss-alert";
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            final PendingResult result = goAsync();
+            new Thread(() -> {
+                try {
+                    Api.post("/api/stop", new JSONObject());
+                } catch (Exception ignored) {
+                } finally {
+                    result.finish();
+                }
+            }, "werss-stop").start();
+            return;
+        }
         if (intent == null || !ACTION.equals(intent.getAction())) return;
         String title = intent.getStringExtra("title");
         String text = intent.getStringExtra("text");

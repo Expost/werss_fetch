@@ -34,6 +34,8 @@ public class ScrapeService extends Service {
     private volatile Thread worker;
     private volatile String noteText = "正在启动抓取服务";
     private volatile int backoffMs = 5000;
+    private volatile boolean jobRunning = false;
+    private volatile String jobTitle = "";
 
     @Override
     public void onCreate() {
@@ -61,17 +63,29 @@ public class ScrapeService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL)
                 : new Notification.Builder(this);
-        return b.setSmallIcon(R.drawable.ic_werss_notify)
-                .setContentTitle("公众号抓取")
-                .setContentText(text)
+        String title = jobRunning && !jobTitle.isEmpty()
+                ? "正在抓取 · " + jobTitle : "公众号抓取";
+        String body = jobRunning
+                ? "下拉通知栏，点「停止抓取」可终止当前任务" : text;
+        b.setSmallIcon(R.drawable.ic_werss_notify)
+                .setContentTitle(title)
+                .setContentText(body)
                 .setContentIntent(pi)
                 .setColor(Ui.PRIMARY)
                 .setShowWhen(false)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_SERVICE)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .build();
+                .setVisibility(Notification.VISIBILITY_PUBLIC);
+        if (jobRunning) {
+            Intent stop = new Intent(this, NotificationReceiver.class)
+                    .setAction(NotificationReceiver.ACTION_STOP);
+            PendingIntent stopPi = PendingIntent.getBroadcast(this, 2, stop,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            b.addAction(new Notification.Action.Builder(
+                    R.drawable.ic_werss_notify, "停止抓取", stopPi).build());
+        }
+        return b.build();
     }
 
     private void updateNotification() {
@@ -133,13 +147,18 @@ public class ScrapeService extends Service {
                 Process p = new ProcessBuilder(suPath(), "-c", cmd)
                         .redirectErrorStream(true).start();
                 proc = p;
+                jobRunning = false;
+                jobTitle = "";
                 readOutput(p);
                 noteText = "抓取服务在线";
                 updateNotification();
                 startHealth(p);
+                startJobPoll(p);
 
                 int code = p.waitFor();
                 healthRunning = false;
+                jobRunning = false;
+                jobTitle = "";
                 proc = null;
                 if (!alive) break;
                 boolean requested = manualRestart;
@@ -248,6 +267,39 @@ public class ScrapeService extends Service {
                 }
             }
         }, "werss-health").start();
+    }
+
+    private void startJobPoll(Process p) {
+        new Thread(() -> {
+            boolean prevRunning = false;
+            String prevTitle = "";
+            while (alive && proc == p && p.isAlive()) {
+                try {
+                    JSONObject s = Api.get("/api/state");
+                    JSONObject running = s.optJSONObject("running");
+                    boolean now = running != null;
+                    String title = now ? running.optString("title", "") : "";
+                    if (now != prevRunning || !title.equals(prevTitle)) {
+                        prevRunning = now;
+                        prevTitle = title;
+                        jobRunning = now;
+                        jobTitle = title;
+                        updateNotification();
+                    }
+                } catch (Exception ignored) {
+                }
+                try {
+                    Thread.sleep(2500);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+            if (jobRunning) {
+                jobRunning = false;
+                jobTitle = "";
+                updateNotification();
+            }
+        }, "werss-job-poll").start();
     }
 
     private void killPython(Process p) {

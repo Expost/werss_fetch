@@ -72,7 +72,7 @@ def log(msg: str) -> None:
     line = f"[{datetime.now(TZ):%H:%M:%S}] {msg}"
     with LOG_LOCK:
         LOG_LINES.append(line)
-        del LOG_LINES[:-400]
+        del LOG_LINES[:-2000]
     print(line, flush=True)
 
 
@@ -125,12 +125,15 @@ class Job:
         self.finished = None
 
     def add(self, s: str):
-        self.logs.append(f"{datetime.now(TZ):%H:%M:%S} {s}")
-        del self.logs[:-300]
+        line = f"{datetime.now(TZ):%H:%M:%S} {s}"
+        self.logs.append(line)
+        del self.logs[:-1200]
+        # 让「系统日志」也能看到抓取任务的 debug 步骤，而不只是最终摘要。
+        log(s)
 
     def as_dict(self):
         return {"id": self.id, "kind": self.kind, "title": self.title,
-                "state": self.state, "logs": self.logs[-120:], "result": self.result}
+                "state": self.state, "logs": self.logs[-600:], "result": self.result}
 
 
 JOBS: dict[str, Job] = {}
@@ -324,6 +327,7 @@ def worker_loop():
         job.started = datetime.now(TZ).isoformat(timespec="seconds")
         slug = None
         cfg = None
+        engine.clear_stop()
         try:
             dev, v = _boot()
             cfg = load_cfg()
@@ -382,6 +386,19 @@ def worker_loop():
                 job.add(job.summary)
                 log(f"{acc['name']} {job.state}：{job.summary}")
                 st.set_last_result(acc["slug"], job.summary)
+        except engine.Stopped:
+            job.state = "已停止"
+            job.summary = "用户手动停止"
+            job.add("收到停止指令，已终止当前抓取")
+            log(f"{job.title} 已停止：用户手动停止")
+            if slug:
+                try:
+                    cfg = cfg or load_cfg()
+                    retry = float(cfg.get("retry_minutes", 30))
+                    store.Store(str(DB)).set_next_due(
+                        slug, (datetime.now(TZ) + timedelta(minutes=retry)).isoformat())
+                except Exception:
+                    pass
         except Exception as e:
             job.state = "失败"
             job.summary = str(e)
@@ -407,7 +424,8 @@ def worker_loop():
             job.finished = datetime.now(TZ).isoformat(timespec="seconds")
             try:
                 _append_run(job)
-                _cue(job.state == "完成")
+                if job.state != "已停止":
+                    _cue(job.state == "完成")
                 if job.state == "失败" and not _load_alert():
                     _android_notify("抓取失败 · " + job.title,
                                     job.summary or "抓取任务失败", 2002)
@@ -716,7 +734,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if u.path == "/api/log":
             with LOG_LOCK:
-                self._json({"lines": LOG_LINES[-200:]})
+                self._json({"lines": LOG_LINES[-500:]})
             return
         if u.path.startswith("/feed/"):
             name = u.path[len("/feed/"):]
@@ -808,6 +826,14 @@ class Handler(BaseHTTPRequestHandler):
                             "fetch_full_text": bool(cfg.get("fetch_full_text", True)),
                             **{k: cfg.get(k) for k in
                                ("jitter_min", "retry_minutes", "gap_min", "gap_max")}})
+            elif u.path == "/api/stop":
+                target = CUR
+                if target is None or not target.started:
+                    self._json({"ok": False, "error": "当前没有运行中的任务"})
+                    return
+                engine.request_stop()
+                target.add("收到停止请求，正在终止")
+                self._json({"ok": True, "title": target.title})
             elif u.path == "/api/test":
                 name = (data.get("name") or "").strip()
                 if not name:
@@ -853,7 +879,7 @@ class Handler(BaseHTTPRequestHandler):
                 "fails": fails.get(a["slug"], 0),
             })
         running = None
-        if CUR is not None:
+        if CUR is not None and CUR.started:
             try:
                 started = datetime.fromisoformat(CUR.started)
                 elapsed = int((datetime.now(TZ) - started).total_seconds())

@@ -5,6 +5,7 @@ import json
 import os
 import random
 import re
+import threading
 import time
 import unicodedata
 from difflib import SequenceMatcher
@@ -19,13 +20,46 @@ from . import cdp_local
 
 TZ = timezone(timedelta(hours=8))   # 手机上没有 tzdata，固定东八区
 
+_STOP = threading.Event()
 
-def _debug_capture() -> bool:
+
+class Stopped(RuntimeError):
+    """用户在通知栏点击「停止抓取」后，从抓取循环中退出。"""
+
+
+def clear_stop() -> None:
+    _STOP.clear()
+
+
+def request_stop() -> None:
+    _STOP.set()
+
+
+def stop_requested() -> bool:
+    return _STOP.is_set()
+
+
+def _check_stop() -> None:
+    if _STOP.is_set():
+        raise Stopped("用户手动停止")
+
+
+def _config_bool(key: str, default: bool) -> bool:
     try:
         home = Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app"))
-        return bool(json.loads((home / "config.json").read_text(encoding="utf-8")).get("debug_capture", False))
+        value = json.loads((home / "config.json").read_text(encoding="utf-8")).get(key, default)
+        return bool(value)
     except Exception:
-        return False
+        return default
+
+
+def _debug_capture() -> bool:
+    return _config_bool("debug_capture", False)
+
+
+def _debug_log() -> bool:
+    # 详细日志默认开启；需要时可把 config.json 的 debug_log 设为 false。
+    return _config_bool("debug_log", True)
 
 
 def _tkey(s: str) -> str:
@@ -163,12 +197,14 @@ def wait_article_page(dev, timeout: float = 20.0, before: set | None = None,
             return None
     until = time.time() + timeout
     while time.time() < until:
+        _check_stop()
         for p in cdp_local.pages(dev):
             url = p.get("url") or ""
             if "mp.weixin.qq.com/s?" in url and (before is None or url not in before):
                 return p
         time.sleep(0.5)
 
+    _check_stop()
     for p in cdp_local.pages(dev):
         if "mp.weixin.qq.com" in (p.get("url") or ""):
             try:
@@ -184,12 +220,13 @@ DATE_RE = re.compile(r"(\d{4}\s*年|\d{1,2}\s*月\s*\d{1,2}\s*日|\d{4}-\d{1,2}-
                      r"|今天|昨天|前天|星期|周[一二三四五六日])")
 
 
-def extract(dev, page, slug: str, wait_title: float = 8.0) -> dict:
+def extract(dev, page, slug: str, wait_title: float = 8.0, log=None) -> dict:
     # wait_article_page 只要 URL 变成 /s? 就返回；微信的正文是异步渲染的，
     # 第二个页面起经常先出现模板壳。这里必须等标题/正文和时间到位，不能只取一次。
     raw = {}
     until = time.time() + wait_title
     while time.time() < until:
+        _check_stop()
         try:
             raw = cdp_local.evaluate(dev, page, JS_EXTRACT) or {}
         except Exception:
@@ -220,16 +257,22 @@ def extract(dev, page, slug: str, wait_title: float = 8.0) -> dict:
     data["title"] = clean_title(data["title"], data.get("content_text") or "",
                                 data.get("account") or "", data.get("publish_ts"))
     data["guid"] = f"{slug}:{data['biz']}:{data['mid']}:{data['idx']}"
+    if log:
+        log(f"    extract mid={data['mid']}.{data['idx']} "
+            f"title={(data['title'] or '')[:40]!r} account={data['account']!r} "
+            f"publish={(data['publish_text'] or '')!r} chars={data['chars']} "
+            f"content={len(data.get('content_text') or '')}")
     return data
 
 
 def read_article(v, dev, page, mood: float = 1.0, deadline: float | None = None,
-                 stats: dict | None = None) -> None:
+                 stats: dict | None = None, log=None) -> None:
     """拟人化阅读：滚动 + 停留，按字数控制总时长。
 
     deadline 是本次任务的绝对截止时间，快到了就不再磨蹭。
     stats 是 extract() 已经拿到的 chars/scroll_h/view_h；传进来就不用再开一次 CDP。
     """
+    _check_stop()
     if not stats or not stats.get("chars"):
         try:
             stats = cdp_local.evaluate(dev, page, JS_STATS) or {}
@@ -241,12 +284,16 @@ def read_article(v, dev, page, mood: float = 1.0, deadline: float | None = None,
     w, h = v.size()
     scale = max(h / max(view_css, 1), 1.0)
     total_phys = max(scroll_css - view_css, 0) * scale
+    if log:
+        log(f"    read start chars={chars} total_phys={total_phys:.0f} "
+            f"view={view_css} scroll={scroll_css}")
 
     if total_phys < h * 0.35:
         nap = max(1.0, min(chars * 0.02, 6))
         if deadline is not None:
             nap = min(nap, max(0.0, deadline - time.time()))
         time.sleep(nap)
+        _check_stop()
         return
 
     r = random.random()
@@ -259,13 +306,20 @@ def read_article(v, dev, page, mood: float = 1.0, deadline: float | None = None,
         end = min(end, deadline)
 
     for _ in range(24):
+        _check_stop()
         if moved >= target or time.time() >= end:
             break
         d = v.scroll_read()
         moved += d
         sleep = d / max(total_phys, 1) * chars * pace * random.uniform(0.7, 1.3)
+        if log:
+            log(f"    read scroll d={d} moved={moved:.0f}/{target:.0f} sleep={sleep:.1f}")
         time.sleep(max(0.2, min(sleep, 4.5)))
+    _check_stop()
     time.sleep(random.uniform(0.3, 0.9))
+    _check_stop()
+    if log:
+        log(f"    read done moved={moved:.0f}/{target:.0f}")
 
 
 JS_STATS = "({chars: document.body.innerText.length, scroll_h: document.body.scrollHeight, view_h: window.innerHeight})"
@@ -273,6 +327,7 @@ JS_STATS = "({chars: document.body.innerText.length, scroll_h: document.body.scr
 
 def skim_article(v, data: dict, deadline: float | None = None) -> None:
     """已入库文章：不读全文，但像人一样翻一两下再退，避免点开就秒回。"""
+    _check_stop()
     scroll_css = int(data.get("scroll_h") or 0)
     view_css = int(data.get("view_h") or 0) or 780
     _, h = v.size()
@@ -282,13 +337,16 @@ def skim_article(v, data: dict, deadline: float | None = None) -> None:
         if deadline is not None:
             nap = min(nap, max(0.0, deadline - time.time()))
         time.sleep(nap)
+        _check_stop()
         return
 
     for _ in range(random.choice((1, 1, 2))):
+        _check_stop()
         if deadline is not None and time.time() >= deadline:
             break
         v.scroll_read(distance=h * random.uniform(0.10, 0.22))
         time.sleep(random.uniform(0.45, 1.1))
+    _check_stop()
 
 
 def pub_date(ts) -> "datetime.date | None":
@@ -299,30 +357,37 @@ def pub_date(ts) -> "datetime.date | None":
         return None
 
 
-def valid(data, expected_name: str | None = None) -> bool:
-    """文章页没加载完/拿到旧页时，宁可判失败，也不能把脏数据写进库。"""
+def invalid_reason(data, expected_name: str | None = None) -> str:
+    """返回空串表示有效，否则返回可直接写进日志的原因。"""
     if not data:
-        return False
+        return "没有取到页面数据"
     try:
         if int(data.get("mid") or 0) <= 0 or int(data.get("idx") or 0) < 1:
-            return False
+            return f"mid/idx 无效 ({data.get('mid')}.{data.get('idx')})"
     except (TypeError, ValueError):
-        return False
+        return "mid/idx 不是数字"
     title = (data.get("title") or "").strip()
-    if not title or title in ("微信公众平台", "微信"):
-        return False
+    if not title:
+        return "标题为空"
+    if title in ("微信公众平台", "微信"):
+        return f"标题是页面壳 ({title})"
     # 时间必须拿到：页面骨架阶段 ct / #publish_time 都还没有，这时存进来的
     # 文章会永远缺时间（RSS 里也没有 pubDate），必须判失败重试。
     if not data.get("publish_ts") and not (data.get("publish_text") or "").strip():
-        return False
+        return "发布时间为空"
     if not (data.get("biz") or "").strip():
-        return False
+        return "biz 为空"
     if "mp.weixin.qq.com/s" not in (data.get("url") or ""):
-        return False
+        return f"URL 不是文章页 ({data.get('url') or ''})"
     account = (data.get("account") or "").strip()
     if expected_name and account and not discover.same_name(account, expected_name):
-        return False
-    return True
+        return f"公众号不匹配 ({account!r} != {expected_name!r})"
+    return ""
+
+
+def valid(data, expected_name: str | None = None) -> bool:
+    """文章页没加载完/拿到旧页时，宁可判失败，也不能把脏数据写进库。"""
+    return not invalid_reason(data, expected_name)
 
 
 def scroll_back(dev, w: int, h: int) -> None:
@@ -336,6 +401,7 @@ def scroll_to_top(dev, v, w: int, h: int, tries: int = 8, log=None,
     """滚到主页顶部：连续两张截图指纹一致说明滚不动了（已经到顶）。"""
     prev = None
     for i in range(tries):
+        _check_stop()
         if deadline is not None and time.time() >= deadline:
             log and log("  到单次时长上限，停止回顶")
             return False
@@ -359,6 +425,7 @@ def back_to_profile(dev, timeout: float = 8.0, tries: int = 3, log=None, deadlin
     的转场帧；必须等两帧指纹一致再交给上层。传入 v 才启用等待。
     """
     for i in range(tries):
+        _check_stop()
         if deadline is not None and time.time() >= deadline:
             return False
         dev.keyevent(4)
@@ -373,6 +440,7 @@ def back_to_profile(dev, timeout: float = 8.0, tries: int = 3, log=None, deadlin
                 last = None
                 stable = 0
                 while time.time() < until:
+                    _check_stop()
                     sig = v.screen_hash()
                     if sig == last:
                         stable += 1
@@ -405,6 +473,7 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
     log(f"开始抓取「{name}」")
     if not discover.find_and_open(dev, v, name, deadline=deadline):
         return {"error": f"找不到公众号 {name}"}
+    _check_stop()
     log(f"已进入主页（{dev.current_activity().split('/')[-1]}）")
 
     w, h = v.size()
@@ -452,6 +521,15 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
     debug = _debug_capture()
     debug_seq = 0
     debug_tag = None
+    debug_log = _debug_log()
+
+    def dbg(msg: str) -> None:
+        if debug_log:
+            log(f"  [debug] {msg}")
+
+    dbg(f"budget={budget_sec:.0f}s full_text={bool(full_text)} "
+        f"prefix={prefix_mid} floor={init_floor}")
+    _check_stop()
 
     def _process(data: dict) -> None:
         nonlocal new, scan_max
@@ -463,10 +541,12 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
         inserted = store.save(data)
         key = (data["mid"], data["idx"])
         scan_max = key if scan_max is None else max(scan_max, key)
+        dbg(f"save mid={data['mid']}.{data['idx']} inserted={inserted} "
+            f"title={(data.get('title') or '')[:40]!r}")
         if inserted:
             new += 1
             t0 = time.time()
-            read_article(v, dev, page, deadline=deadline, stats=data)
+            read_article(v, dev, page, deadline=deadline, stats=data, log=dbg)
             log(f"  阅读 {time.time() - t0:.0f}s")
         else:
             log("  库里已有，翻一下再返回")
@@ -526,11 +606,15 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
         return False
 
     while not completed:
+        _check_stop()
         if time.time() >= deadline:
             log(f"  到单次时长上限（{budget_sec / 60:.0f} 分钟），先收工")
             timed_out = True
             break
         items = v.read()
+        dbg(f"read items={len(items)} act={dev.current_activity().split('/')[-1]} "
+            f"cur_mid={cur_mid} idxs={sorted(cur_idxs)} expected={cur_expected} "
+            f"unresolved={cur_unresolved} bottom={bottom}")
 
         more = next((it for it in items if _is_more(it.text)), None)
         if more is not None:
@@ -568,6 +652,10 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
         for c in cards:
             (suspect_cards if _recent_title(recent_open, c.title) else normal_cards).append(c)
         cands = normal_cards or suspect_cards
+        dbg(f"cards parsed={len(parsed_cards)} usable={len(cards)} "
+            f"normal={len(normal_cards)} suspect={len(suspect_cards)} "
+            f"more={getattr(more, 'text', None)!r} anchor={anchor is not None} "
+            f"candidates={[(c.title[:18], c.x, c.y) for c in cands[:4]]}")
 
         # 当前组还有「余下 N 篇」时，先展开；不要先点下面/下一组的卡片。
         # 展开项在 more 下方，而下一组卡片也在 more 下方；如果 more 位于所有
@@ -586,6 +674,7 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
                     # 当前组还没收齐；先往下找当前组剩余卡片，不展开下一组
                     log("  当前组未收齐，先往下找当前组卡片，不展开下一组")
                     v.scroll_list(h)
+                    dbg(f"scroll down while group incomplete; backtracks={cur_backtracks}")
                     cur_backtracks += 1
                     last_more = None
                     tried_cards.clear()
@@ -600,13 +689,16 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             last_more = None
             blank += 1
             before_hash = screen_sig
+            dbg(f"no candidates -> scroll down (blank={blank}) hash={before_hash.hex()[:16]}")
             v.scroll_list(h)
             time.sleep(0.5)
             after_hash = getattr(v, "screen_hash", lambda: b"")()
+            dbg(f"scroll result hash={after_hash.hex()[:16]} unchanged={before_hash == after_hash}")
             if before_hash and after_hash and before_hash == after_hash:
                 if cur_expected and len(cur_idxs) < cur_expected and cur_backtracks < 4:
                     log(f"  到列表底部但组只看到 {len(cur_idxs)}/{cur_expected} 篇，回滚找剩余")
                     scroll_back(dev, w, h)
+                    dbg(f"scroll back after bottom; backtracks={cur_backtracks}")
                     cur_backtracks += 1
                     last_more = None
                     tried_cards.clear()
@@ -620,16 +712,18 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
 
         log("  候选：" + "、".join(c.title[:10] for c in cands[:3]))
         card = cands[0]
+        dbg(f"chosen title={card.title[:40]!r} x={card.x} y={card.y} "
+            f"screen={screen_sig.hex()[:16]}")
         debug_tag = None
         if debug:
             debug_seq += 1
             debug_tag = f"{time.strftime('%H%M%S')}_{debug_seq:02d}"
             try:
-                dbg = Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app")) / "debug_hash"
-                dbg.mkdir(parents=True, exist_ok=True)
+                debug_dir = Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app")) / "debug_hash"
+                debug_dir.mkdir(parents=True, exist_ok=True)
                 img = getattr(v, "_last_image", None)
                 if img is not None:
-                    img.save(dbg / f"{debug_tag}_before.png")
+                    img.save(debug_dir / f"{debug_tag}_before.png")
                 log(f"[hash-debug] before {screen_sig.hex()[:16]} seq={debug_tag}")
             except Exception as e:
                 log(f"[hash-debug] save before failed: {e}")
@@ -637,8 +731,11 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             tried_cards.append((screen_sig, card.y))
         log(f"点开：{card.title[:26]}")
         before = page_urls(dev)
+        dbg(f"tap; existing article URLs={len(before)}")
         v.tap_item(card)
         page = wait_article_page(dev, before=before, deadline=deadline)
+        dbg(f"wait_article_page -> {(page or {}).get('url', 'None')[:120]}")
+        _check_stop()
         if not page:
             unresolved = True
             page_fails += 1
@@ -664,27 +761,36 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
         data = None
         wait_until = time.time() + 6.0
         while True:
+            _check_stop()
             try:
-                data = extract(dev, page, slug)
-            except Exception:
+                data = extract(dev, page, slug, log=dbg)
+            except Stopped:
+                raise
+            except Exception as e:
+                dbg(f"extract exception: {e}")
                 data = None
-            if valid(data, name):
+            reason = invalid_reason(data, name)
+            if not reason:
                 break
+            dbg(f"extract invalid: {reason}")
             if time.time() >= wait_until:
                 break
             time.sleep(random.uniform(0.7, 1.0))
-        if not valid(data, name):
+        reason = invalid_reason(data, name)
+        if reason:
             unresolved = True
             if cur_mid is not None:
                 cur_unresolved = True
             else:
                 pre_unresolved = True
-            log("  取不到有效信息，跳过这篇")
+            log(f"  取不到有效信息（{reason}），跳过这篇")
             if not back_to_profile(dev, log=log, deadline=deadline, v=v):
                 log("回不到公众号主页，结束本次（本轮不推进水位线）")
                 break
             continue
 
+        dbg(f"valid mid={data['mid']}.{data['idx']} title={(data.get('title') or '')[:40]!r} "
+            f"url={(data.get('url') or '')[:80]}")
         _record_title_mismatch(slug, card, data)
         opened += 1
         _rt = _tkey(data.get("title") or "")
@@ -763,22 +869,25 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
                 break
             continue
         seen_key.add(key)
+        _check_stop()
         _process(data)
         anchor = {"mid": data["mid"], "idx": data["idx"],
                   "ocr": card.title, "title": data.get("title") or ""}
         if data.get("title"):
             blocked_titles.add(_tkey(data["title"]))
 
-        if not back_to_profile(dev, log=log, deadline=deadline, v=v):
+        ok = back_to_profile(dev, log=log, deadline=deadline, v=v)
+        dbg(f"back_to_profile ok={ok} act={dev.current_activity().split('/')[-1]}")
+        if not ok:
             log("回不到公众号主页，结束本次（本轮不推进水位线）")
             break
         if debug and debug_tag:
             try:
                 after_sig = v.screen_hash()
-                dbg = Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app")) / "debug_hash"
+                debug_dir = Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app")) / "debug_hash"
                 img = getattr(v, "_last_image", None)
                 if img is not None:
-                    img.save(dbg / f"{debug_tag}_after.png")
+                    img.save(debug_dir / f"{debug_tag}_after.png")
                 log(f"[hash-debug] after {after_sig.hex()[:16]} equal={after_sig == screen_sig} seq={debug_tag}")
             except Exception as e:
                 log(f"[hash-debug] save after failed: {e}")
@@ -844,13 +953,22 @@ def latest(dev, v, name: str, count: int = 3, log=None, budget_sec: float = 600.
     debug = _debug_capture()
     debug_seq = 0
     debug_tag = None
+    debug_log = _debug_log()
+
+    def dbg(msg: str) -> None:
+        if debug_log:
+            log(f"  [debug] {msg}")
+
+    dbg(f"test budget={budget_sec:.0f}s count={count}")
     for _ in range(count * 5):
+        _check_stop()
         if len(out) >= count:
             break
         if time.time() >= deadline:
             log(f"  到单次时长上限（{budget_sec / 60:.0f} 分钟），先收工")
             break
         items = v.read()
+        dbg(f"read items={len(items)} act={dev.current_activity().split('/')[-1]}")
         more = next((it for it in items if _is_more(it.text)), None)
         if more is not None and (more.text, more.cy) != last_more:
             last_more = (more.text, more.cy)
@@ -864,6 +982,8 @@ def latest(dev, v, name: str, count: int = 3, log=None, budget_sec: float = 600.
                  and not (len(c.title.strip()) <= 2 and c.x < w * 0.5)
                  and not _pos_tried(used_cards, screen_sig, c.y)]
         print(f"[card] {len(cards)} -> {[c.title[:12] for c in cards[:2]]}")
+        dbg(f"cards={[(c.title[:20], c.x, c.y) for c in cards[:4]]} "
+            f"more={getattr(more, 'text', None)!r}")
         if not cards:
             last_more = None
             blank += 1
@@ -882,32 +1002,39 @@ def latest(dev, v, name: str, count: int = 3, log=None, budget_sec: float = 600.
             debug_seq += 1
             debug_tag = f"{time.strftime('%H%M%S')}_{debug_seq:02d}"
             try:
-                dbg = Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app")) / "debug_hash"
-                dbg.mkdir(parents=True, exist_ok=True)
+                debug_dir = Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app")) / "debug_hash"
+                debug_dir.mkdir(parents=True, exist_ok=True)
                 img = getattr(v, "_last_image", None)
                 if img is not None:
-                    img.save(dbg / f"test_{debug_tag}_before.png")
+                    img.save(debug_dir / f"test_{debug_tag}_before.png")
                 log(f"[hash-debug] before {screen_sig.hex()[:16]} seq=test_{debug_tag}")
             except Exception as e:
                 log(f"[hash-debug] save before failed: {e}")
         if screen_sig:
             used_cards.append((screen_sig, card.y))
         log(f"点开：{card.title[:26]}")
+        dbg(f"chosen title={card.title[:40]!r} x={card.x} y={card.y}")
         before = page_urls(dev)
         v.tap_item(card)
         page = wait_article_page(dev, before=before, deadline=deadline)
+        _check_stop()
         print(f"[open] {bool(page)}")
+        dbg(f"page={(page or {}).get('url', 'None')[:120]}")
         if not page:
             dev.keyevent(4)
             time.sleep(1.0)
             continue
         try:
-            data = extract(dev, page, "tmp")
-        except Exception:
+            data = extract(dev, page, "tmp", log=dbg)
+        except Stopped:
+            raise
+        except Exception as e:
+            dbg(f"extract exception: {e}")
             back_to_profile(dev, deadline=deadline, v=v)
             continue
-        if not valid(data, name):
-            log("  取不到有效信息，跳过这篇")
+        reason = invalid_reason(data, name)
+        if reason:
+            log(f"  取不到有效信息（{reason}），跳过这篇")
             back_to_profile(dev, deadline=deadline, v=v)
             continue
         if (data["mid"], data["idx"]) in seen_key:
@@ -915,15 +1042,17 @@ def latest(dev, v, name: str, count: int = 3, log=None, budget_sec: float = 600.
             continue
         seen_key.add((data["mid"], data["idx"]))
         out.append(data)
-        read_article(v, dev, page, mood=0.6, deadline=deadline, stats=data)
+        dbg(f"valid mid={data['mid']}.{data['idx']} title={(data.get('title') or '')[:40]!r}")
+        read_article(v, dev, page, mood=0.6, deadline=deadline, stats=data, log=dbg)
         ok = back_to_profile(dev, log=log, deadline=deadline, v=v)
+        dbg(f"back_to_profile ok={ok} act={dev.current_activity().split('/')[-1]}")
         if debug and debug_tag:
             try:
                 after_sig = v.screen_hash()
-                dbg = Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app")) / "debug_hash"
+                debug_dir = Path(os.environ.get("WERSS_HOME", "/data/data/com.termux/files/home/werss_app")) / "debug_hash"
                 img = getattr(v, "_last_image", None)
                 if img is not None:
-                    img.save(dbg / f"test_{debug_tag}_after.png")
+                    img.save(debug_dir / f"test_{debug_tag}_after.png")
                 log(f"[hash-debug] after {after_sig.hex()[:16]} equal={after_sig == screen_sig} back={ok} seq=test_{debug_tag}")
             except Exception as e:
                 log(f"[hash-debug] save after failed: {e}")
