@@ -185,6 +185,34 @@ def page_urls(dev) -> set:
         return set()
 
 
+def open_inspector(dev, log=None) -> bool:
+    """用微信自己的 WebViewUI 打开 debugxweb 开关页。
+
+    公众号列表/文章页拿不到 CDP target 时，微信的 inspector 开关通常被重置了。
+    这个 intent 是历史验证过的恢复入口；页面可能是白屏，不能以白屏判断失败。
+    """
+    if log:
+        log("  [debug] 自动打开微信 inspector 开关页 debugxweb.qq.com")
+    try:
+        dev.sh('am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI '
+               '--es url "http://debugxweb.qq.com/?inspector=true"', timeout=20)
+        time.sleep(3.5)
+        # 调试页有时一层 BACK 退不掉；最多退 3 次，但不要盲退到桌面。
+        for _ in range(3):
+            if "WebViewUI" not in dev.current_activity():
+                break
+            dev.keyevent(4)
+            time.sleep(1.0)
+        socks = cdp_local.sockets(dev)
+        if log:
+            log(f"  [debug] inspector 恢复后 devtools sockets={len(socks)}")
+        return True
+    except Exception as e:
+        if log:
+            log(f"  [debug] 自动打开 inspector 失败: {e}")
+        return False
+
+
 def wait_article_page(dev, timeout: float = 20.0, before: set | None = None,
                       deadline: float | None = None):
     """等文章页。微信先加载 __tmpl__ 模板壳再跳 /s?...，超时后问一次页面自己。
@@ -522,6 +550,7 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
     debug_seq = 0
     debug_tag = None
     debug_log = _debug_log()
+    inspector_tried = False
 
     def dbg(msg: str) -> None:
         if debug_log:
@@ -747,13 +776,36 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             if not back_to_profile(dev, log=log, deadline=deadline, v=v):
                 log("回不到公众号主页，结束本次（本轮不推进水位线）")
                 break
-            if page_fails >= 3 and pages_ok == 0:
+            if page_fails >= 3:
                 msg = ("连续 3 次点开都拿不到文章页，WebView 调试通道不可用"
-                       "（先在微信打开 debugxweb.qq.com/?inspector=true）")
-                log(f"  {msg}，结束本次（不推进水位线）")
-                return {"error": msg, "new": new, "opened": opened,
-                        "hit_limit": 1, "timeout": int(timed_out), "completed": 0,
-                        "page_fails": page_fails, "pages_ok": pages_ok}
+                       "（在微信打开 debugxweb.qq.com/?inspector=true）")
+                if inspector_tried:
+                    log(f"  {msg}；已尝试自动恢复仍失败，结束本次（不推进水位线）")
+                    return {"error": msg, "new": new, "opened": opened,
+                            "hit_limit": 1, "timeout": int(timed_out), "completed": 0,
+                            "page_fails": page_fails, "pages_ok": pages_ok}
+                inspector_tried = True
+                log("  连续 3 次拿不到文章页，自动打开微信 inspector 开关页后重试")
+                if not open_inspector(dev, log=dbg):
+                    return {"error": msg, "new": new, "opened": opened,
+                            "hit_limit": 1, "timeout": int(timed_out), "completed": 0,
+                            "page_fails": page_fails, "pages_ok": pages_ok}
+                if not discover.find_and_open(dev, v, name, deadline=deadline):
+                    log("  inspector 恢复后回不到公众号主页，结束本次")
+                    return {"error": msg, "new": new, "opened": opened,
+                            "hit_limit": 1, "timeout": int(timed_out), "completed": 0,
+                            "page_fails": page_fails, "pages_ok": pages_ok}
+                if not scroll_to_top(dev, v, w, h, log=log, deadline=deadline):
+                    log("  inspector 恢复后主页回不到顶部，结束本次")
+                    return {"error": msg, "new": new, "opened": opened,
+                            "hit_limit": 1, "timeout": int(timed_out), "completed": 0,
+                            "page_fails": page_fails, "pages_ok": pages_ok}
+                page_fails = 0
+                tried_cards.clear()
+                last_more = None
+                anchor = None
+                log("  inspector 恢复完成，重新尝试列表")
+                continue
             continue
         pages_ok += 1
         page_fails = 0
