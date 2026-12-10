@@ -37,6 +37,7 @@ RUNS = HOME / "runs.jsonl"
 FAILS = HOME / "fails.json"
 ALERT = HOME / "alert.json"
 FEED = HOME / "feed"
+LOGS = HOME / "logs"
 UI = Path(__file__).parent / "ui.html"
 TZ = timezone(timedelta(hours=8))   # 手机上没有 tzdata，用固定时区
 PORT = int(os.environ.get("WERSS_PORT", "8765"))
@@ -69,11 +70,40 @@ def lan_ip() -> str:
 
 
 def log(msg: str) -> None:
-    line = f"[{datetime.now(TZ):%H:%M:%S}] {msg}"
+    now = datetime.now(TZ)
+    line = f"[{now:%H:%M:%S}] {msg}"
     with LOG_LOCK:
         LOG_LINES.append(line)
         del LOG_LINES[:-2000]
+        # 系统日志按天落盘，供 App 选择日期查看。内存只保留最近 2000 行。
+        try:
+            LOGS.mkdir(parents=True, exist_ok=True)
+            with (LOGS / f"{now:%Y-%m-%d}.log").open("a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except OSError:
+            pass
     print(line, flush=True)
+
+
+def log_days() -> list[str]:
+    """有日志的日期，新的在前；不要把还没有日志文件的今天算进去。"""
+    days = set()
+    try:
+        for p in LOGS.glob("*.log"):
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", p.stem):
+                days.add(p.stem)
+    except OSError:
+        pass
+    return sorted(days, reverse=True)
+
+
+def read_log_day(day: str, limit: int = 5000) -> list[str]:
+    path = LOGS / f"{day}.log"
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lines = []
+    return lines[-limit:]
 
 
 def _android_notify(title: str, text: str, nid: int = 2001) -> None:
@@ -732,9 +762,22 @@ class Handler(BaseHTTPRequestHandler):
                 limit = 50
             self._json(self.articles(slug, limit))
             return
+        if u.path == "/api/log/days":
+            self._json({"days": log_days()})
+            return
         if u.path == "/api/log":
-            with LOG_LOCK:
-                self._json({"lines": LOG_LINES[-500:]})
+            q = parse_qs(u.query)
+            day = (q.get("date", [""])[0] or "").strip()
+            if day and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+                self._json({"error": "日期格式应为 YYYY-MM-DD"}, 400)
+                return
+            if not day:
+                day = datetime.now(TZ).strftime("%Y-%m-%d")
+            lines = read_log_day(day)
+            if not lines and day == datetime.now(TZ).strftime("%Y-%m-%d"):
+                with LOG_LOCK:
+                    lines = LOG_LINES[-500:]
+            self._json({"date": day, "lines": lines})
             return
         if u.path.startswith("/feed/"):
             name = u.path[len("/feed/"):]
