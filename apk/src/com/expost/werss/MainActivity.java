@@ -24,6 +24,11 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+
 public class MainActivity extends Activity {
     private static final int REQ_NOTIFY = 11;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -35,6 +40,7 @@ public class MainActivity extends Activity {
     private TextView statusView;
     private TextView queueView;
     private TextView alertView;
+    private TextView countView;
     private TextView emptyView;
     private String lastSig = "";
     private String lastRunId = null;
@@ -115,6 +121,12 @@ public class MainActivity extends Activity {
         alertView.setOnClickListener(v -> openUrl("http://debugxweb.qq.com/?inspector=true"));
         root.addView(alertView);
 
+        countView = Ui.text(this, "共 0 个公众号", 12, Ui.MUTED, false);
+        countView.setBackgroundColor(Color.WHITE);
+        countView.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        root.addView(countView);
+        addBorder(root);
+
         list = new ListView(this);
         list.setBackgroundColor(Color.WHITE);
         list.setDivider(new ColorDrawable(Ui.LINE));
@@ -171,8 +183,10 @@ public class MainActivity extends Activity {
     }
 
     private void applyState(JSONObject s) {
-        JSONArray accounts = s.optJSONArray("accounts");
-        if (accounts == null) accounts = new JSONArray();
+        JSONArray rawAccounts = s.optJSONArray("accounts");
+        if (rawAccounts == null) rawAccounts = new JSONArray();
+        JSONArray accounts = sortAccounts(rawAccounts);
+        countView.setText("共 " + accounts.length() + " 个公众号");
         queueView.setText("队列 " + s.optInt("queue", 0));
 
         JSONObject running = s.optJSONObject("running");
@@ -216,6 +230,47 @@ public class MainActivity extends Activity {
                 }
             }
         }
+    }
+
+    private JSONArray sortAccounts(JSONArray input) {
+        List<JSONObject> rows = new ArrayList<>();
+        for (int i = 0; i < input.length(); i++) {
+            JSONObject a = input.optJSONObject(i);
+            if (a != null) rows.add(a);
+        }
+        Collections.sort(rows, new Comparator<JSONObject>() {
+            @Override
+            public int compare(JSONObject a, JSONObject b) {
+                int c = firstSchedule(a).compareTo(firstSchedule(b));
+                if (c != 0) return c;
+                return a.optString("name", "").compareTo(b.optString("name", ""));
+            }
+        });
+        JSONArray out = new JSONArray();
+        for (JSONObject a : rows) out.put(a);
+        return out;
+    }
+
+    private String firstSchedule(JSONObject a) {
+        String best = null;
+        JSONArray arr = a.optJSONArray("schedules");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                String t = arr.optString(i, "").trim();
+                if (t.matches("^([01]\\d|2[0-3]):[0-5]\\d$") && (best == null || t.compareTo(best) < 0)) {
+                    best = t;
+                }
+            }
+        }
+        if (best == null) {
+            String raw = a.optString("schedule", "").trim();
+            for (String t : raw.split("[\\s/，,]+")) {
+                if (t.matches("^([01]\\d|2[0-3]):[0-5]\\d$") && (best == null || t.compareTo(best) < 0)) {
+                    best = t;
+                }
+            }
+        }
+        return best == null ? "99:99" : best;
     }
 
     private void showMenu(View anchor) {
