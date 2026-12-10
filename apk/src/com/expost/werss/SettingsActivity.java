@@ -29,6 +29,10 @@ public class SettingsActivity extends Activity {
     private EditText remoteOcrUrl;
     private EditText remoteOcrToken;
     private TextView remoteOcrStatus;
+    private CheckBox bark;
+    private EditText barkServer;
+    private EditText barkToken;
+    private TextView barkStatus;
     private TextView pubStatus;
     private EditText jitterInput;
     private EditText retryInput;
@@ -99,6 +103,29 @@ public class SettingsActivity extends Activity {
                 new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT));
         body.addView(groupOcr, bodyLp());
+
+        body.addView(section("Bark 通知"));
+        LinearLayout groupBark = group();
+        bark = Ui.check(this, "抓取通道完全失效时发送 Bark 通知");
+        groupBark.addView(bark);
+        groupBark.addView(label("Bark 服务器（留空用 https://api.day.app）"));
+        barkServer = Ui.input(this, "https://api.day.app", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        barkServer.setBackground(Ui.bordered(this, Ui.SURFACE, Ui.LINE, 8));
+        groupBark.addView(barkServer, fieldLp());
+        groupBark.addView(label("Bark token/key（留空则不修改）"));
+        barkToken = Ui.input(this, "Bark device key", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        barkToken.setBackground(Ui.bordered(this, Ui.SURFACE, Ui.LINE, 8));
+        groupBark.addView(barkToken, fieldLp());
+        barkStatus = Ui.text(this, "", 12, Ui.MUTED, false);
+        barkStatus.setPadding(0, 0, 0, Ui.dp(this, 8));
+        groupBark.addView(barkStatus);
+        groupBark.addView(Ui.button(this, "保存 Bark 设置", Ui.PRIMARY, Color.WHITE,
+                        v -> saveBark()),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+        body.addView(groupBark, bodyLp());
 
         body.addView(section("调度"));
         LinearLayout groupSched = group();
@@ -232,6 +259,10 @@ public class SettingsActivity extends Activity {
                     remoteOcrUrl.setText(fs.optString("remote_ocr_url", ""));
                     remoteOcrStatus.setText(fs.optBoolean("has_remote_ocr_token", false)
                             ? "已保存 OCR token" : "未保存 OCR token");
+                    bark.setChecked(fs.optBoolean("bark_enabled", false));
+                    barkServer.setText(fs.optString("bark_server", ""));
+                    barkStatus.setText(fs.optBoolean("has_bark_token", false)
+                            ? "已保存 Bark token" : "未保存 Bark token");
                     schedStatus.setText("当前抖动 ±" + fmtNum(fs.optDouble("jitter_min", 90))
                             + " 分钟 · 间隔 " + fmtNum(fs.optDouble("gap_min", 25))
                             + "~" + fmtNum(fs.optDouble("gap_max", 90)) + " 秒");
@@ -320,6 +351,33 @@ public class SettingsActivity extends Activity {
                     }
                     remoteOcrToken.setText("");
                     Toast.makeText(this, "远程 OCR 设置已保存", Toast.LENGTH_SHORT).show();
+                    load();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "保存失败：" + e.getMessage(),
+                        Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    private void saveBark() {
+        String server = barkServer.getText().toString().trim();
+        String token = barkToken.getText().toString().trim();
+        boolean enabled = bark.isChecked();
+        new Thread(() -> {
+            try {
+                JSONObject body = new JSONObject()
+                        .put("bark_enabled", enabled)
+                        .put("bark_server", server);
+                if (!token.isEmpty()) body.put("bark_token", token);
+                JSONObject r = Api.post("/api/settings", body);
+                runOnUiThread(() -> {
+                    if (r.has("error")) {
+                        Toast.makeText(this, r.optString("error"), Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    barkToken.setText("");
+                    Toast.makeText(this, "Bark 设置已保存", Toast.LENGTH_SHORT).show();
                     load();
                 });
             } catch (Exception e) {

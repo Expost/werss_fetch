@@ -18,6 +18,9 @@ import subprocess
 import threading
 import time
 import traceback
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -264,6 +267,42 @@ def _alert_cue() -> None:
         pass
 
 
+def _bark_notify(title: str, body: str, cfg: dict) -> None:
+    """发送 Bark 通知；server 留空时使用官方默认 https://api.day.app。"""
+    if not cfg.get("bark_enabled", False):
+        return
+    token = str(cfg.get("bark_token") or "").strip()
+    if not token:
+        log("Bark 通知跳过：未配置 bark_token")
+        return
+    server = str(cfg.get("bark_server") or "").strip().rstrip("/") or "https://api.day.app"
+    if not (server.startswith("https://") or server.startswith("http://")):
+        log(f"Bark 通知跳过：bark_server 不是 http(s) URL（{server}）")
+        return
+    url = server + "/" + urllib.parse.quote(token, safe="")
+    payload = json.dumps({
+        "title": title,
+        "body": body,
+        "group": "werss",
+        "level": "timeSensitive",
+    }, ensure_ascii=False).encode()
+    try:
+        req = urllib.request.Request(
+            url, data=payload, method="POST",
+            headers={"Content-Type": "application/json; charset=utf-8",
+                     "User-Agent": "werss/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=12) as r:
+            status = r.status
+            text = r.read(300).decode("utf-8", "replace")
+        log(f"Bark 通知成功：{status} {text[:120]}")
+    except urllib.error.HTTPError as e:
+        body = e.read(300).decode("utf-8", "replace")
+        log(f"Bark 通知失败：HTTP {e.code} {body[:160]}")
+    except Exception as e:
+        log(f"Bark 通知异常：{e}")
+
+
 def _set_alert(acc: dict, res: dict) -> None:
     prev = _load_alert()
     now = datetime.now(TZ)
@@ -285,6 +324,11 @@ def _set_alert(acc: dict, res: dict) -> None:
     if cue:
         log(f"⚠ 抓取通道异常：{msg}（在微信里打开 debugxweb.qq.com/?inspector=true）")
         _android_notify("微信调试未开启", msg + "。在微信打开 debugxweb.qq.com/?inspector=true 后重试。", 2001)
+        cfg = load_cfg()
+        _bark_notify("werss 抓取通道异常",
+                     f"{acc.get('name') or acc.get('slug')}：{msg}。"
+                     "请在微信打开 debugxweb.qq.com/?inspector=true 后重试。",
+                     cfg)
         threading.Thread(target=_alert_cue, daemon=True).start()
 
 
@@ -726,6 +770,9 @@ class Handler(BaseHTTPRequestHandler):
                 "remote_ocr_enabled": bool(cfg.get("remote_ocr_enabled", False)),
                 "remote_ocr_url": cfg.get("remote_ocr_url", ""),
                 "has_remote_ocr_token": bool(cfg.get("remote_ocr_token")),
+                "bark_enabled": bool(cfg.get("bark_enabled", False)),
+                "bark_server": cfg.get("bark_server", ""),
+                "has_bark_token": bool(cfg.get("bark_token")),
             })
             return
         if u.path == "/api/job":
@@ -864,9 +911,22 @@ class Handler(BaseHTTPRequestHandler):
                 if float(cfg.get("gap_min", 0)) > float(cfg.get("gap_max", 0)):
                     self._json({"error": "gap_min 不能大于 gap_max"}, 400)
                     return
+                if "bark_enabled" in data:
+                    cfg["bark_enabled"] = bool(data.get("bark_enabled"))
+                if "bark_server" in data:
+                    server = str(data.get("bark_server") or "").strip().rstrip("/")
+                    if server and not (server.startswith("https://") or server.startswith("http://")):
+                        self._json({"error": "bark_server 必须是 http(s) URL"}, 400)
+                        return
+                    cfg["bark_server"] = server
+                if data.get("bark_token"):
+                    cfg["bark_token"] = str(data.get("bark_token")).strip()
                 save_cfg(cfg)
                 self._json({"ok": True,
                             "fetch_full_text": bool(cfg.get("fetch_full_text", True)),
+                            "bark_enabled": bool(cfg.get("bark_enabled", False)),
+                            "bark_server": cfg.get("bark_server", ""),
+                            "has_bark_token": bool(cfg.get("bark_token")),
                             **{k: cfg.get(k) for k in
                                ("jitter_min", "retry_minutes", "gap_min", "gap_max")}})
             elif u.path == "/api/stop":

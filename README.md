@@ -176,6 +176,15 @@ curl -X POST \
 服务端要求 `WERSS_OCR_TOKEN` 非空；请求失败会自动回退手机本地 OCR。更完整的说明见
 [`ocr/README.md`](ocr/README.md)。
 
+### 设置 → Bark 通知
+
+当某个公众号一轮里完全拿不到文章页（连续 3 篇失败）时，可额外发 Bark 推送：
+
+- Bark 服务器：留空使用 `https://api.day.app`
+- Bark token/key：在 Bark App 里获取的设备 key
+- 勾选「抓取通道完全失效时发送 Bark 通知」
+- 默认同一个异常 3 小时内只推一次，避免刷屏
+
 ### 发布：GitHub（只支持 GitHub）
 
 发布走 GitHub Contents API，不 clone 仓库。首次配置前需要创建仓库并申请 token。
