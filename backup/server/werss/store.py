@@ -109,6 +109,15 @@ class Store:
         with self._conn() as c:
             return c.execute("SELECT 1 FROM articles WHERE guid=?", (guid,)).fetchone() is not None
 
+    def meta(self, guid: str) -> dict | None:
+        """已入库文章的元数据，用于页面暂时取不到发布时间时回填。"""
+        with self._conn() as c:
+            row = c.execute(
+                "SELECT title, url, publish_ts, publish_text, author, mid, idx, biz "
+                "FROM articles WHERE guid=?", (guid,)
+            ).fetchone()
+        return dict(row) if row else None
+
     def save(self, art: dict) -> bool:
         """返回 True 表示新插入。"""
         title = clean_title(art.get("title") or "", art.get("content_text") or "",

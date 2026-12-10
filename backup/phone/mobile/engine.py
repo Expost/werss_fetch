@@ -824,11 +824,34 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             reason = invalid_reason(data, name)
             if not reason:
                 break
+            # 有些文章页只渲染标题/正文，发布时间没有出现；如果这篇已经在库里，
+            # 用库里的元数据补齐，避免整组因为一篇旧文永远无法完成。
+            meta_fn = getattr(store, "meta", None)
+            known = meta_fn(data.get("guid") or "") if data and meta_fn else None
+            if known and known.get("publish_ts"):
+                data["publish_ts"] = known.get("publish_ts")
+                data["publish_text"] = known.get("publish_text") or data.get("publish_text") or ""
+                if not data.get("title"):
+                    data["title"] = known.get("title") or ""
+                reason = invalid_reason(data, name)
+                dbg(f"页面缺少元数据，使用库内记录补齐: {reason or 'ok'}")
+            if not reason:
+                break
             dbg(f"extract invalid: {reason}")
             if time.time() >= wait_until:
                 break
             time.sleep(random.uniform(0.7, 1.0))
         reason = invalid_reason(data, name)
+        if reason:
+            meta_fn = getattr(store, "meta", None)
+            known = meta_fn(data.get("guid") or "") if data and meta_fn else None
+            if known and known.get("publish_ts"):
+                data["publish_ts"] = known.get("publish_ts")
+                data["publish_text"] = known.get("publish_text") or data.get("publish_text") or ""
+                if not data.get("title"):
+                    data["title"] = known.get("title") or ""
+                reason = invalid_reason(data, name)
+                dbg(f"页面缺少元数据，使用库内记录补齐: {reason or 'ok'}")
         if reason:
             unresolved = True
             if cur_mid is not None:
