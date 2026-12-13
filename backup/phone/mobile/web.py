@@ -101,12 +101,13 @@ def log_days() -> list[str]:
 
 
 def read_log_day(day: str, limit: int = 5000) -> list[str]:
+    """返回该日最近 limit 行，按时间从新到旧，方便 App 直接显示最新日志。"""
     path = LOGS / f"{day}.log"
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         lines = []
-    return lines[-limit:]
+    return list(reversed(lines[-limit:]))
 
 
 def _android_notify(title: str, text: str, nid: int = 2001) -> None:
@@ -823,7 +824,7 @@ class Handler(BaseHTTPRequestHandler):
             lines = read_log_day(day)
             if not lines and day == datetime.now(TZ).strftime("%Y-%m-%d"):
                 with LOG_LOCK:
-                    lines = LOG_LINES[-500:]
+                    lines = list(reversed(LOG_LINES[-500:]))
             self._json({"date": day, "lines": lines})
             return
         if u.path.startswith("/feed/"):
