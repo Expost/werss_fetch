@@ -248,7 +248,7 @@ DATE_RE = re.compile(r"(\d{4}\s*年|\d{1,2}\s*月\s*\d{1,2}\s*日|\d{4}-\d{1,2}-
                      r"|今天|昨天|前天|星期|周[一二三四五六日])")
 
 
-def extract(dev, page, slug: str, wait_title: float = 8.0, log=None) -> dict:
+def extract(dev, page, slug: str, wait_title: float = 25.0, log=None) -> dict:
     # wait_article_page 只要 URL 变成 /s? 就返回；微信的正文是异步渲染的，
     # 第二个页面起经常先出现模板壳。这里必须等标题/正文和时间到位，不能只取一次。
     raw = {}
@@ -498,6 +498,10 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
     deadline = time.time() + budget_sec
     if not dev.wake():
         return {"error": "设备无法唤醒"}
+    try:
+        dev.keep_awake(int(min(max(budget_sec + 300, 600), 3600)))
+    except Exception as e:
+        log(f"  设置屏幕常亮失败：{e}")
     log(f"开始抓取「{name}」")
     if not discover.find_and_open(dev, v, name, deadline=deadline):
         return {"error": f"找不到公众号 {name}"}
@@ -1007,6 +1011,10 @@ def latest(dev, v, name: str, count: int = 3, log=None, budget_sec: float = 600.
     deadline = time.time() + budget_sec
     if not dev.wake():
         raise RuntimeError("设备无法唤醒")
+    try:
+        dev.keep_awake(int(min(max(budget_sec + 300, 600), 3600)))
+    except Exception as e:
+        log(f"  设置屏幕常亮失败：{e}")
     log(f"开始测试抓取「{name}」最近 {count} 篇")
     if not discover.find_and_open(dev, v, name, deadline=deadline):
         raise RuntimeError(f"进不去 {name} 的公众号主页（通讯录 → 公众号 → 列表定位失败）")
