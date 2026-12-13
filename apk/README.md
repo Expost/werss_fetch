@@ -16,9 +16,16 @@
 
 ## 构建
 
-前提：JDK 17、Android SDK platform 29、build-tools 34。
+前提：Git LFS、JDK 17、Android SDK platform 29、build-tools 34。
 
-`apk/assets/bootstrap.tar.gz` 是打包资产，内容布局：
+`apk/assets/bootstrap.tar.gz` 由 Git LFS 管理，clone 后先拉取：
+
+```bash
+git lfs install
+git lfs pull
+```
+
+内容布局：
 
 ```
 runtime/usr/...      # Python 运行时（bin/python3.14, lib/python3.14, 依赖 .so）

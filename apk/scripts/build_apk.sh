@@ -5,11 +5,18 @@ SDK="${ANDROID_HOME:-$HOME/android-sdk}"
 BT="$SDK/build-tools/34.0.0"
 JAR="$SDK/platforms/android-29/android.jar"
 APK="$ROOT/apk"
-[ -f "$APK/assets/bootstrap.tar.gz" ] || {
+BOOTSTRAP="$APK/assets/bootstrap.tar.gz"
+[ -f "$BOOTSTRAP" ] || {
   echo "缺少 apk/assets/bootstrap.tar.gz" >&2
-  echo "需要从已安装 Termux 的 root 手机打包 runtime + app + models，见 apk/README.md" >&2
+  echo "先安装 Git LFS 并拉取资产：git lfs install && git lfs pull" >&2
+  echo "重建方法见 apk/README.md" >&2
   exit 1
 }
+if grep -a -q -m 1 '^version https://git-lfs.github.com/spec/v1$' "$BOOTSTRAP"; then
+  echo "apk/assets/bootstrap.tar.gz 只是 Git LFS 指针" >&2
+  echo "先安装 Git LFS，再执行：git lfs pull" >&2
+  exit 1
+fi
 rm -rf "$APK/build"
 mkdir -p "$APK/build/classes" "$APK/build/dex" "$APK/build/gen"
 "$BT/aapt2" compile --dir "$APK/res" -o "$APK/build/res.zip"

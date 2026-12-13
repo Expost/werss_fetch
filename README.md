@@ -269,14 +269,24 @@ GitHub 发布成功：果壳 -> yourname/wxrss/果壳.xml (25e47d719e2e)
 
 ## APK 构建
 
-前置：JDK 17、Android SDK platform 29、build-tools 34。
+前置：Git LFS、JDK 17、Android SDK platform 29、build-tools 34。
+
+`apk/assets/bootstrap.tar.gz` 是内置 Python 运行时和手机端代码的打包资产，由 Git LFS 管理。
+首次 clone 前安装 Git LFS；已经 clone 的仓库需要单独拉取：
+
+```bash
+git lfs install
+git lfs pull
+```
+
+然后构建：
 
 ```bash
 apk/scripts/build_apk.sh
 # 产物：apk/build/werss.apk
 ```
 
-`apk/assets/bootstrap.tar.gz` 是内置 Python 运行时和旧手机代码的打包资产，通常不提交到 Git。  
+没有安装 Git LFS 或没有执行 `git lfs pull` 时，仓库里只有指针文件，构建脚本会直接报错。
 需要重建 bootstrap 时，参考 `backup/phone/mobile/`、`backup/server/werss/` 和 `apk/README.md`。
 
 ## 数据位置
