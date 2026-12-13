@@ -185,32 +185,73 @@ def page_urls(dev) -> set:
         return set()
 
 
+def _inspector_ready(dev) -> bool:
+    """检查是否有 XWeb（Chrome >= 120）的 devtools socket。"""
+    try:
+        for name in cdp_local.sockets(dev, max_age=0):
+            try:
+                v = cdp_local.http_json(name, "/json/version", timeout=1.5)
+            except Exception:
+                continue
+            browser = str((v or {}).get("Browser") or "") if isinstance(v, dict) else ""
+            m = re.search(r"Chrome/(\d+)", browser)
+            if m and int(m.group(1)) >= 120:
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def open_inspector(dev, log=None) -> bool:
     """用微信自己的 WebViewUI 打开 debugxweb 开关页。
 
-    公众号列表/文章页拿不到 CDP target 时，微信的 inspector 开关通常被重置了。
-    这个 intent 是历史验证过的恢复入口；页面可能是白屏，不能以白屏判断失败。
+    关键点：页面白屏不代表失败，必须等 /proc/net/unix 里出现 devtools
+    socket 才能关调试页。只等固定 3.5 秒会在慢机器上过早退出。
     """
-    if log:
-        log("  [debug] 自动打开微信 inspector 开关页 debugxweb.qq.com")
-    try:
-        dev.sh('am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI '
-               '--es url "http://debugxweb.qq.com/?inspector=true"', timeout=20)
-        time.sleep(3.5)
-        # 调试页有时一层 BACK 退不掉；最多退 3 次，但不要盲退到桌面。
-        for _ in range(3):
-            if "WebViewUI" not in dev.current_activity():
-                break
-            dev.keyevent(4)
-            time.sleep(1.0)
-        socks = cdp_local.sockets(dev)
+    if _inspector_ready(dev):
         if log:
-            log(f"  [debug] inspector 恢复后 devtools sockets={len(socks)}")
+            log("  [debug] inspector 已经是 XWeb 状态")
         return True
-    except Exception as e:
+    try:
+        baseline = len(cdp_local.sockets(dev, max_age=0))
+    except Exception:
+        baseline = 0
+    for attempt in range(1, 4):
         if log:
-            log(f"  [debug] 自动打开 inspector 失败: {e}")
-        return False
+            log(f"  [debug] 自动打开微信 inspector 开关页 debugxweb.qq.com（第 {attempt} 次）")
+        try:
+            dev.sh('am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI '
+                   '--es url "http://debugxweb.qq.com/?inspector=true"', timeout=20)
+            # 不要固定 3.5 秒后就退出；先等 inspector socket 真正出现。
+            got = False
+            until = time.time() + 15.0
+            while time.time() < until:
+                try:
+                    socks = cdp_local.sockets(dev, max_age=0)
+                except Exception:
+                    socks = []
+                if _inspector_ready(dev) or len(socks) > baseline or (not baseline and socks):
+                    got = True
+                    if log:
+                        log(f"  [debug] inspector sockets={len(socks)} "
+                            f"(baseline={baseline})")
+                    break
+                time.sleep(0.8)
+            # 调试页有时一层 BACK 退不掉；最多退 3 次，但不要盲退到桌面。
+            for _ in range(3):
+                if "WebViewUI" not in dev.current_activity():
+                    break
+                dev.keyevent(4)
+                time.sleep(1.0)
+            if got:
+                return True
+            if log:
+                log(f"  [debug] inspector 第 {attempt} 次未出现 devtools socket，重试")
+        except Exception as e:
+            if log:
+                log(f"  [debug] 自动打开 inspector 第 {attempt} 次失败: {e}")
+            time.sleep(1.0)
+    return False
 
 
 def wait_article_page(dev, timeout: float = 20.0, before: set | None = None,
