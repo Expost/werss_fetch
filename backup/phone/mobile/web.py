@@ -49,6 +49,8 @@ STARTED = datetime.now(TZ).isoformat(timespec="seconds")
 SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
 SCHED_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 LOG_LINES: list[str] = []
+LOG_RETENTION_DAYS = 30
+_last_cleanup_day = None
 LOG_LOCK = threading.Lock()
 RUNS_LOCK = threading.RLock()
 CFG_LOCK = threading.RLock()
@@ -72,10 +74,44 @@ def lan_ip() -> str:
     return _LAN
 
 
+def cleanup_old_logs(now: datetime | None = None) -> list[str]:
+    """删除超过 30 天的按天系统日志，返回删除的文件名。
+
+    保留今天及之前 29 天，共 30 个自然日。只处理 YYYY-MM-DD.log，
+    不碰其他文件。
+    """
+    now = now or datetime.now(TZ)
+    cutoff = now.date() - timedelta(days=LOG_RETENTION_DAYS - 1)
+    removed = []
+    try:
+        paths = list(LOGS.glob("*.log"))
+    except OSError:
+        return removed
+    for p in paths:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", p.stem):
+            continue
+        try:
+            day = datetime.strptime(p.stem, "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        if day < cutoff:
+            try:
+                p.unlink()
+                removed.append(p.name)
+            except OSError:
+                pass
+    return removed
+
+
 def log(msg: str) -> None:
+    global _last_cleanup_day
     now = datetime.now(TZ)
     line = f"[{now:%H:%M:%S}] {msg}"
     with LOG_LOCK:
+        # 每天第一次写日志时清理，服务跨天长期运行也会生效。
+        if _last_cleanup_day != now.date():
+            _last_cleanup_day = now.date()
+            cleanup_old_logs(now)
         LOG_LINES.append(line)
         del LOG_LINES[:-2000]
         # 系统日志按天落盘，供 App 选择日期查看。内存只保留最近 2000 行。

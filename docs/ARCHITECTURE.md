@@ -849,7 +849,7 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
 | 重启服务 | `adb shell su -c "kill \$(pidof python3.14)"`（Java supervisor 自动拉起） |
 | 看这次抓了什么 | App「抓取记录」→ 点开某一次；或 `GET /api/runs?id=` |
 | 看某号已入库 | App 账号卡片上的「记录」；或 `GET /api/articles?slug=` |
-| 看系统日志 | App「系统日志」；或 `/data/data/com.expost.werss/files/app/web.log`、`GET /api/log` |
+| 看系统日志 | App「系统日志」；按天文件保留最近 30 天，`GET /api/log` 按时间从新到旧返回；`web.log` 是原始进程输出 |
 | 看通道异常提醒 | App 顶部红色横幅；或 `GET /api/state` 的 `alert` 字段、`files/app/alert.json` |
 | 强制重抓某号 | App「立刻抓取」（走完整流程并入库） |
 | 只测不存 | App「测试」（只取最新 N 篇，不写库） |
