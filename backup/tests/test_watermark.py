@@ -12,6 +12,7 @@ from mobile import engine
 from werss.profiles import Card
 
 TZ = timezone(timedelta(hours=8))
+BASE_TS = int(datetime.now(TZ).timestamp())
 
 
 class FakeItem:
@@ -67,20 +68,24 @@ class FakeVision:
 
 
 class FakeStore:
-    def __init__(self, prefix=0, floor=0, seed=()):
+    def __init__(self, prefix=0, floor=0, seed=(), prefix_ts=0, floor_ts=0):
         self.prefix = prefix
         self.floor = floor
+        self.prefix_ts = prefix_ts
+        self.floor_ts = floor_ts
         self.saved = {}
         self.wm = (0, 0)
         for d in seed:
             self.saved[d["guid"]] = d
 
     def group_state(self, slug):
-        return (self.prefix, self.floor)
+        return (self.prefix, self.floor, self.prefix_ts, self.floor_ts)
 
-    def set_group_state(self, slug, prefix, floor):
+    def set_group_state(self, slug, prefix, floor, prefix_ts=0, floor_ts=0):
         self.prefix = prefix
         self.floor = floor
+        self.prefix_ts = prefix_ts
+        self.floor_ts = floor_ts
 
     def save(self, data):
         if data["guid"] in self.saved:
@@ -101,7 +106,7 @@ def make_data(arts):
     for title, mid, idx in arts:
         out[title] = {
             "title": title, "mid": mid, "idx": idx,
-            "publish_text": "2026年10月26日", "publish_ts": int(now.timestamp()),
+            "publish_text": "2026年10月26日", "publish_ts": BASE_TS + mid,
             "biz": "biz", "author": "", "account": "测试",
             "url": "https://mp.weixin.qq.com/s?__biz=biz&mid=%d&idx=%d" % (mid, idx),
             "guid": "s:biz:%d:%d" % (mid, idx),
@@ -117,7 +122,7 @@ def run_once(store, arts, bad_titles=(), page_ok=True, back=None):
     v = FakeVision(dev)
     back = back or (lambda *a, **k: True)
 
-    def extract(d, p, slug):
+    def extract(d, p, slug, log=None):
         if d.cur.title in bad_titles:
             return {}
         return dict(data[d.cur.title])
@@ -161,7 +166,7 @@ class GroupScanTests(unittest.TestCase):
         # 8 及以上都完整，因此 prefix 推进到 10，7 不保存。
         arts = [("新文章甲", 10, 1), ("新文章乙", 9, 1), ("旧前缀", 8, 1), ("更旧文章", 7, 1)]
         seed = [make_data([("旧前缀", 8, 1)])["旧前缀"]]
-        st = FakeStore(prefix=8, floor=6, seed=seed)
+        st = FakeStore(prefix=8, floor=6, seed=seed, prefix_ts=BASE_TS + 8, floor_ts=BASE_TS + 6)
         r = run_once(st, arts)
         self.assertEqual(r["completed"], 1)
         self.assertEqual(r["new"], 2)
@@ -172,7 +177,7 @@ class GroupScanTests(unittest.TestCase):
     def test_regular_scan_bottom_updates_prefix(self):
         arts = [("新文章甲", 10, 1), ("新文章乙", 9, 1), ("旧前缀", 8, 1)]
         seed = [make_data([("旧前缀", 8, 1)])["旧前缀"]]
-        st = FakeStore(prefix=8, floor=6, seed=seed)
+        st = FakeStore(prefix=8, floor=6, seed=seed, prefix_ts=BASE_TS + 8, floor_ts=BASE_TS + 6)
         r = run_once(st, arts)
         self.assertEqual(r["completed"], 1)
         self.assertEqual(st.prefix, 10)
@@ -212,7 +217,7 @@ class GroupScanTests(unittest.TestCase):
         # 严格模式：不靠标题跳过，已知文章也点开确认 mid，组完整后 prefix 前进
         arts = [("测试文章标题第%d篇正文" % i, m, 1) for i, m in enumerate((10, 9, 8))]
         seed = list(make_data(arts).values())
-        st = FakeStore(prefix=8, floor=6, seed=seed)
+        st = FakeStore(prefix=8, floor=6, seed=seed, prefix_ts=BASE_TS + 8, floor_ts=BASE_TS + 6)
         r = run_once(st, arts)
         self.assertEqual(r["new"], 0)
         self.assertEqual(r["completed"], 1)

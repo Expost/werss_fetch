@@ -17,9 +17,9 @@ def it(text, left=430, top=0, right=800, bottom=None):
     return Item(text, 0.95, left, top, right, bottom)
 
 
-def screen(expanded=False, incomplete=False):
+def screen(expanded=False, incomplete=False, first_title="今天新文章"):
     items = [it("测试", left=400, top=80, right=600, bottom=130)]
-    items += [it("今天", top=180), it("今天新文章", top=260), it("阅读100赞1", left=90, top=320, right=500)]
+    items += [it("今天", top=180), it(first_title, top=260), it("阅读100赞1", left=90, top=320, right=500)]
     items += [it("昨天", top=450)]
     for i, title in enumerate(("文章一", "文章二", "文章三"), start=1):
         top = 520 + (i - 1) * 200
@@ -48,9 +48,9 @@ class FakeDev:
 
 
 class FakeVision:
-    def __init__(self, dev, expanded=False, incomplete=False):
+    def __init__(self, dev, expanded=False, incomplete=False, first_title="今天新文章"):
         self.dev = dev
-        self.items = screen(expanded=expanded, incomplete=incomplete)
+        self.items = screen(expanded=expanded, incomplete=incomplete, first_title=first_title)
         self.expanded = expanded
         self.incomplete = incomplete
         self.sig = b"screen-initial"
@@ -76,16 +76,19 @@ class FakeVision:
 
 
 class FakeStore:
-    def __init__(self, prefix=10, floor=5):
+    def __init__(self, prefix=10, floor=5, prefix_ts=2, floor_ts=1):
         self.prefix = prefix
         self.floor = floor
+        self.prefix_ts = prefix_ts
+        self.floor_ts = floor_ts
         self.saved = {}
-        self.state = (prefix, floor)
+        self.state = (prefix, floor, prefix_ts, floor_ts)
     def group_state(self, slug):
-        return (self.prefix, self.floor)
-    def set_group_state(self, slug, prefix, floor):
+        return (self.prefix, self.floor, self.prefix_ts, self.floor_ts)
+    def set_group_state(self, slug, prefix, floor, prefix_ts=0, floor_ts=0):
         self.prefix, self.floor = prefix, floor
-        self.state = (prefix, floor)
+        self.prefix_ts, self.floor_ts = prefix_ts, floor_ts
+        self.state = (prefix, floor, prefix_ts, floor_ts)
     def save(self, data):
         if data["guid"] in self.saved:
             return False
@@ -105,26 +108,28 @@ class FakeStore:
 
 
 def payload(title):
+    # ts 是相对顺序：20 组 > 10 组 > 5 组。mid 大小故意不再当作排序依据。
     table = {
-        "今天新文章": (20, 1), "文章一": (10, 1), "文章二": (10, 2), "文章三": (10, 3),
-        "隐藏四": (10, 4), "隐藏五": (10, 5), "隐藏六": (10, 6), "下一组": (5, 1),
+        "今天新文章": (20, 1, 3), "低mid新文": (9, 1, 3), "文章一": (10, 1, 2), "文章二": (10, 2, 2),
+        "文章三": (10, 3, 2), "隐藏四": (10, 4, 2), "隐藏五": (10, 5, 2),
+        "隐藏六": (10, 6, 2), "下一组": (5, 1, 1),
     }
-    mid, idx = table[title]
+    mid, idx, ts = table[title]
     return {"title": title, "mid": mid, "idx": idx, "biz": "biz", "account": "测试",
-            "publish_text": "2026年12月1日 00:00", "publish_ts": 1796054400,
+            "publish_text": "2026年12月1日 00:00", "publish_ts": ts,
             "url": f"https://mp.weixin.qq.com/s?__biz=biz&mid={mid}&idx={idx}",
             "guid": f"s:biz:{mid}:{idx}",
             "content_html": "<p>body</p>", "content_text": "body"}
 
 
-def run(store, expanded=False, incomplete=False):
+def run(store, expanded=False, incomplete=False, first_title="今天新文章"):
     dev = FakeDev()
-    v = FakeVision(dev, expanded=expanded, incomplete=incomplete)
+    v = FakeVision(dev, expanded=expanded, incomplete=incomplete, first_title=first_title)
     with patch.object(engine.discover, "find_and_open", return_value=True), \
          patch.object(engine, "scroll_to_top", return_value=True), \
          patch.object(engine, "page_urls", return_value=set()), \
          patch.object(engine, "wait_article_page", return_value={"url": "x"}), \
-         patch.object(engine, "extract", side_effect=lambda d, p, slug: payload(d.cur)), \
+         patch.object(engine, "extract", side_effect=lambda d, p, slug, log=None: payload(d.cur)), \
          patch.object(engine, "read_article"), \
          patch.object(engine, "back_to_profile", return_value=True):
         return engine.run_account(dev, v, store, "测试", "s", full_text=False)
@@ -147,6 +152,13 @@ class GroupMoreTests(unittest.TestCase):
         self.assertEqual(r["completed"], 0)
         self.assertEqual(st.prefix, 10)
         self.assertNotIn("s:biz:10:6", st.saved)
+
+    def test_lower_mid_but_newer_publish_is_saved(self):
+        st = FakeStore(prefix=10, floor=5)
+        r = run(st, first_title="低mid新文")
+        self.assertEqual(r["completed"], 1)
+        self.assertIn("s:biz:9:1", st.saved)
+        self.assertEqual(st.prefix_ts, 3)
 
     def test_more_keywords(self):
         self.assertTrue(engine._is_more("余下3篇"))

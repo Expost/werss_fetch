@@ -423,25 +423,30 @@ chown 给 Termux uid(10173) → 清 `__pycache__` → 调 `/data/adb/service.d/0
 - 定时：进程内循环 + 开机自启（Magisk service.d）
 - 输出：feed 目录 + 简单 HTTP 服务，供阅读器订阅
 
-### 抓取判定规则（2026-12-01 起：按 mid 分组 + prefix/floor）
+### 抓取判定规则（2026-12-13 起：按发布时间分组 + prefix_ts/floor_ts）
 
-手机端 `mobile/engine.py` 不再用“水位线 + 日期 + 标题 + 置顶篇数”做判定，改成按更新组推进。
-`accounts` 表新增两列：`prefix_mid`（最新的、且它和它上面所有更新都完整的 mid）和
-`init_floor_mid`（初始化时第 3 次更新的 mid，0 表示还没初始化）。旧 `max_mid/max_idx` 只作为展示水位。
+手机端 `mobile/engine.py` 按发布时间从新到旧推进，不再用 `mid` 大小判断新旧。
+`accounts` 表保留 `prefix_mid/init_floor_mid` 作为组身份和展示，并新增
+`prefix_ts/init_floor_ts`（完整边界的发布时间，Unix 秒）。旧 `max_mid/max_idx` 只作为展示水位。
+
+**为什么不能用 mid：** 微信的 `mid` 不保证随发布时间递增。定时/草稿发布的文章可能
+“发布时间更新、mid 更小”，如果用 `cur_mid < prefix_mid` 提前停止，会把新文章误判成旧文章。
+真实案例：`中国国家地理` 的 `勿忘国耻，圆梦中华`（mid=2653189057，发布 2026-12-13 09:00）
+排在 prefix 组 mid=2653189065（发布 2026-12-12 09:00）之后，但 mid 更小。
 
 | 场景 | 规则 |
 |---|---|
-| 分组 | 同一次群发的文章 `mid` 相同、`idx` 不同；列表按 `mid` 从新到旧。扫到 `mid` 变化即上一组结束 |
-| 首次初始化 | `init_floor_mid=0`：从最新一组开始，**完整走完 3 次更新**后初始化：`prefix_mid=第1组mid`，`init_floor_mid=第3组mid`；第4组的第一张卡只作为边界打开确认，不保存 |
-| 首次不足 3 组 | 列表到底且最后一组完整：`prefix_mid=第1组mid`，`init_floor_mid=最旧组mid` |
+| 分组 | 同一次群发的文章 `mid` 相同、`idx` 不同；列表按**发布时间**从新到旧。扫到 `mid` 变化即上一组结束 |
+| 首次初始化 | `init_floor_mid=0`：从最新一组开始，**完整走完 3 次更新**后初始化：`prefix_mid=第1组mid`、`prefix_ts=第1组publish_ts`、`init_floor_mid=第3组mid`、`init_floor_ts=第3组publish_ts`；第4组的第一张卡只作为边界打开确认，不保存 |
+| 首次不足 3 组 | 列表到底且最后一组完整：`prefix_ts=第1组publish_ts`、`init_floor_ts=最旧组publish_ts` |
 | 日常扫描 | 从顶部开始，所有候选卡片都点开确认 `mid/idx`；不用日期、标题、旧水位线跳过 |
 | 组完整 | 组内每张出现的卡片都成功取到数据（或确认库内已有），没有页面/取数/身份失败 |
-| 组不完整 | 任意一张没确认 → 本轮 `completed=False`，`prefix_mid/init_floor_mid` 都不动，下一轮从顶部重扫 |
-| 组结算 · 继续 | 组完整且 `cur_mid > prefix_mid`：继续扫下一组（更旧） |
-| 组结算 · 停止 | 组完整且 `cur_mid <= prefix_mid`（到达上次完整前缀）：停止并 `prefix_mid=本轮第一组mid` |
-| 组开始 · 提前停止 | 新组 `cur_mid < prefix_mid` 时，该组及更旧内容已在上次完整前缀内，直接停止，不再逐篇扫描 |
-| 到达初始化 floor | 组完整且 `cur_mid < init_floor_mid`：停止；`prefix_mid` 最多推进到本轮第一组 |
-| 列表到底 | 最后一组完整才按完成：初始化时 `floor=最旧组`；日常 `prefix=max(旧prefix, 本轮第一组)` |
+| 组不完整 | 任意一张没确认 → 本轮 `completed=False`，`prefix_ts/init_floor_ts` 都不动，下一轮从顶部重扫 |
+| 组结算 · 继续 | 组完整且 `cur_ts > prefix_ts`：继续扫下一组（更旧） |
+| 组结算 · 停止 | 组完整且 `cur_ts < prefix_ts`（到达上次完整发布时间边界）：停止并推进 `prefix_ts` |
+| 组开始 · 提前停止 | 新组 `cur_ts < prefix_ts` 时，该组及更旧内容已在上次完整边界内，直接停止，不再逐篇扫描 |
+| 到达初始化 floor | 组完整且 `cur_ts < init_floor_ts`：停止；`prefix_ts` 最多推进到本轮第一组 |
+| 列表到底 | 最后一组完整才按完成：初始化时 `floor_ts=最旧组publish_ts`；日常 `prefix_ts=本轮第一组publish_ts` |
 | 单轮篇数 | **没有上限**：删除 `max_n`/`max_per_run`；只受 `run_timeout_min`（当前默认 20 分钟）限制 |
 | 未完成 | 超时 / 页面没加载 / 取数失败 / 身份未确认 → `completed=False`、`hit_limit=1`，prefix/floor 保持不变 |
 | 补扫 | 未完成且 `new>0`：20~50 分钟后补扫，直到抓完 |
@@ -850,7 +855,7 @@ am start -n com.tencent.mm/.plugin.webview.ui.tools.WebViewUI \
 | 只测不存 | App「测试」（只取最新 N 篇，不写库） |
 | 查 WebView 调试通道 | `su -c "cat /proc/net/unix \| grep devtools"`；微信 socket 的 `/json/version` 应为 `Chrome/142`，`/json/list` 能列出 `mp.weixin.qq.com/s?` |
 | 重开 inspector | 微信里打开 `http://debugxweb.qq.com/?inspector=true`（清数据/迁移后必做一次） |
-| 看分组状态 | `adb shell su -c "sqlite3 /data/data/com.expost.werss/files/app/werss.db 'select slug,prefix_mid,init_floor_mid from accounts'"`；均为 0 表示下次运行会初始化 |
+| 看分组状态 | `adb shell su -c "sqlite3 /data/data/com.expost.werss/files/app/werss.db 'select slug,prefix_mid,prefix_ts,init_floor_mid,init_floor_ts from accounts'"`；均为 0 表示下次运行会初始化 |
 | 手动补发一次 | `POST /api/run {"name":"<名称>"}`（APK 内本机 API，会写 feed 并发布） |
 | 关闭自动发布 | `config.json` 加 `"publish_enabled": false`，重启服务 |
 | 发布失败排查 | `/data/data/com.expost.werss/files/app/web.log` 搜「发布」；检查 `git_repo` / `git_token` / `git_path` 和 GitHub 仓库权限 |

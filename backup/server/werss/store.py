@@ -18,7 +18,9 @@ CREATE TABLE IF NOT EXISTS accounts (
     next_due   TEXT,
     last_result TEXT,
     prefix_mid INTEGER NOT NULL DEFAULT 0,
-    init_floor_mid INTEGER NOT NULL DEFAULT 0
+    init_floor_mid INTEGER NOT NULL DEFAULT 0,
+    prefix_ts INTEGER NOT NULL DEFAULT 0,
+    init_floor_ts INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS articles (
     guid        TEXT PRIMARY KEY,
@@ -51,12 +53,29 @@ class Store:
                 ("last_result", "TEXT"),
                 ("prefix_mid", "INTEGER NOT NULL DEFAULT 0"),
                 ("init_floor_mid", "INTEGER NOT NULL DEFAULT 0"),
+                ("prefix_ts", "INTEGER NOT NULL DEFAULT 0"),
+                ("init_floor_ts", "INTEGER NOT NULL DEFAULT 0"),
             ):
                 if col not in cols:
                     c.execute(f"ALTER TABLE accounts ADD COLUMN {col} {ddl}")
             acols = {r["name"] for r in c.execute("PRAGMA table_info(articles)")}
             if "content_html" not in acols:
                 c.execute("ALTER TABLE articles ADD COLUMN content_html TEXT")
+            # 旧库只有 mid 边界。mid 不是发布时间顺序，迁移时按库内发布时间
+            # 还原边界；后面新的运行只使用 *_ts 判定新旧。
+            c.execute(
+                """UPDATE accounts SET prefix_ts = COALESCE(
+                       (SELECT MAX(a.publish_ts) FROM articles a
+                        WHERE a.slug = accounts.slug), 0)
+                   WHERE prefix_ts = 0 AND prefix_mid > 0"""
+            )
+            c.execute(
+                """UPDATE accounts SET init_floor_ts = COALESCE(
+                       (SELECT MAX(a.publish_ts) FROM articles a
+                        WHERE a.slug = accounts.slug
+                          AND a.mid = accounts.init_floor_mid), 0)
+                   WHERE init_floor_ts = 0 AND init_floor_mid > 0"""
+            )
 
     @contextmanager
     def _conn(self):
@@ -85,23 +104,31 @@ class Store:
                       (mid, idx, datetime.now(timezone.utc).isoformat(timespec="seconds"), slug))
 
     # ---------- 分组状态 ----------
-    def group_state(self, slug: str) -> tuple[int, int]:
-        """(prefix_mid, init_floor_mid)。
+    def group_state(self, slug: str) -> tuple[int, int, int, int]:
+        """(prefix_mid, init_floor_mid, prefix_ts, init_floor_ts)。
 
-        prefix_mid：最新的、且它和它上面所有更新都完整的 mid。
-        init_floor_mid：初始化时第 3 次更新的 mid；0 表示还没初始化。
+        mid 只作为组身份；新旧边界使用 publish_ts，因为微信的 mid 不保证
+        随发布时间递增（定时/草稿发布的文章会拿到更小的 mid）。
         """
         with self._conn() as c:
             row = c.execute(
-                "SELECT prefix_mid, init_floor_mid FROM accounts WHERE slug=?", (slug,)
+                "SELECT prefix_mid, init_floor_mid, prefix_ts, init_floor_ts "
+                "FROM accounts WHERE slug=?", (slug,)
             ).fetchone()
-            return (int(row["prefix_mid"]), int(row["init_floor_mid"])) if row else (0, 0)
+            return (
+                (int(row["prefix_mid"]), int(row["init_floor_mid"]),
+                 int(row["prefix_ts"]), int(row["init_floor_ts"]))
+                if row else (0, 0, 0, 0)
+            )
 
-    def set_group_state(self, slug: str, prefix_mid: int, init_floor_mid: int) -> None:
+    def set_group_state(self, slug: str, prefix_mid: int, init_floor_mid: int,
+                        prefix_ts: int = 0, init_floor_ts: int = 0) -> None:
         with self._conn() as c:
             c.execute(
-                "UPDATE accounts SET prefix_mid=?, init_floor_mid=? WHERE slug=?",
-                (int(prefix_mid), int(init_floor_mid), slug),
+                "UPDATE accounts SET prefix_mid=?, init_floor_mid=?, "
+                "prefix_ts=?, init_floor_ts=? WHERE slug=?",
+                (int(prefix_mid), int(init_floor_mid), int(prefix_ts),
+                 int(init_floor_ts), slug),
             )
 
     # ---------- 文章 ----------

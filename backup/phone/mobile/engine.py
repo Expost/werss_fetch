@@ -529,10 +529,11 @@ def back_to_profile(dev, timeout: float = 8.0, tries: int = 3, log=None, deadlin
 
 def run_account(dev, v, store, name: str, slug: str, log=None,
                 budget_sec: float = 720.0, full_text: bool = True) -> dict:
-    """按 update(mid) 从新到旧扫描，直到完整前缀/初始化 floor/列表底部。
+    """按发布时间从新到旧扫描，直到完整前缀/初始化 floor/列表底部。
 
-    一次运行不按文章篇数截断；超时、通道异常、身份未确认都会保持 prefix 不变，
-    下一轮从顶部重扫。下滑/导航/取数逻辑沿用现有实现。
+    mid 只作为组身份，不用它判断新旧：定时/草稿发布的文章可能拿到更小的
+    mid 却发布得更晚。一次运行不按文章篇数截断；超时、通道异常、身份未确认
+    都会保持边界不变，下一轮从顶部重扫。
     """
     log = log or (lambda m: None)
     discover.set_logger(log)
@@ -560,12 +561,13 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
         log(f"  标题栏不是「{name}」，看到的是：{seen}（可能改名了）")
         return {"error": f"当前页面不是 {name}（标题栏：{seen}）"}
 
-    prefix_mid, init_floor = store.group_state(slug)
+    prefix_mid, init_floor, prefix_ts, init_floor_ts = store.group_state(slug)
     initializing = init_floor == 0
     if initializing:
         log("初始化：只抓最近 3 次更新，再往前不抓")
     else:
-        log(f"上次完整前缀 mid={prefix_mid}，初始化 floor={init_floor}")
+        log(f"上次完整前缀 mid={prefix_mid} publish={prefix_ts}，"
+            f"初始化 floor={init_floor} publish={init_floor_ts}")
 
     seen_key: set[tuple[int, int]] = set()
     tried_cards: list[tuple[bytes, int]] = []
@@ -578,6 +580,7 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
     unresolved = False
     scan_max = None
     cur_mid = None
+    cur_ts = 0
     cur_idxs: set[int] = set()
     cur_expected = 0
     cur_backtracks = 0
@@ -585,6 +588,7 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
     cur_unresolved = False
     pre_unresolved = False
     first_mid_run = None
+    first_ts = 0
     groups_done = 0
     completed = False
     bottom = False
@@ -602,7 +606,8 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             log(f"  [debug] {msg}")
 
     dbg(f"budget={budget_sec:.0f}s full_text={bool(full_text)} "
-        f"prefix={prefix_mid} floor={init_floor}")
+        f"prefix_mid={prefix_mid} prefix_ts={prefix_ts} "
+        f"floor_mid={init_floor} floor_ts={init_floor_ts}")
     _check_stop()
 
     def _process(data: dict) -> None:
@@ -638,9 +643,20 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             log(f"  旧文翻看 {time.time() - t0:.1f}s")
         cur_idxs.add(data["idx"])
 
+    def _save_boundary() -> None:
+        """把本轮最新的完整组写成新边界；mid 只记录身份，顺序看 publish_ts。"""
+        nonlocal prefix_mid, prefix_ts
+        if first_mid_run is not None:
+            prefix_mid = first_mid_run
+        if first_ts:
+            prefix_ts = max(prefix_ts, first_ts)
+        store.set_group_state(slug, prefix_mid, init_floor,
+                              prefix_ts, init_floor_ts)
+
     def _finish_group(complete: bool) -> bool:
         """结束当前组；返回 True 表示本轮扫描应停止。"""
-        nonlocal prefix_mid, init_floor, groups_done, completed, first_mid_run
+        nonlocal init_floor, init_floor_ts, groups_done, completed
+        nonlocal prefix_mid, prefix_ts
         if cur_mid is None:
             return True
         if not complete or (cur_expected and len(cur_idxs) < cur_expected):
@@ -656,24 +672,26 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             log(f"  第 {groups_done} 组 mid={cur_mid} 完整（{len(cur_idxs)} 篇）")
             if groups_done >= 3:
                 init_floor = cur_mid
+                init_floor_ts = cur_ts
                 prefix_mid = first_mid_run or cur_mid
-                store.set_group_state(slug, prefix_mid, init_floor)
-                log(f"  初始化完成：prefix={prefix_mid} floor={init_floor}")
+                prefix_ts = first_ts or cur_ts
+                store.set_group_state(slug, prefix_mid, init_floor,
+                                      prefix_ts, init_floor_ts)
+                log(f"  初始化完成：prefix={prefix_mid} publish={prefix_ts} "
+                    f"floor={init_floor} publish={init_floor_ts}")
                 completed = True
                 return True
             return False
-        if init_floor and cur_mid < init_floor:
-            log(f"  组 mid={cur_mid} 早于 init floor={init_floor}，停止")
-            if first_mid_run and first_mid_run > prefix_mid:
-                prefix_mid = first_mid_run
-                store.set_group_state(slug, prefix_mid, init_floor)
+        if init_floor_ts and cur_ts and cur_ts < init_floor_ts:
+            log(f"  组 mid={cur_mid} publish={cur_ts} 早于 init floor "
+                f"publish={init_floor_ts}，停止")
+            _save_boundary()
             completed = True
             return True
-        if prefix_mid and cur_mid <= prefix_mid:
-            if first_mid_run and first_mid_run > prefix_mid:
-                prefix_mid = first_mid_run
-                store.set_group_state(slug, prefix_mid, init_floor)
-            log(f"  到达完整前缀 mid={cur_mid}，停止")
+        if prefix_ts and cur_ts and cur_ts < prefix_ts:
+            log(f"  组 mid={cur_mid} publish={cur_ts} 早于完整前缀 "
+                f"publish={prefix_ts}，停止")
+            _save_boundary()
             completed = True
             return True
         log(f"  组 mid={cur_mid} 完整，继续更旧")
@@ -921,6 +939,7 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
         # 组切换：mid 变化说明上一组结束
         if cur_mid is None:
             cur_mid = data["mid"]
+            cur_ts = int(data.get("publish_ts") or 0)
             anchor = None
             cur_idxs = set()
             cur_expected = 0
@@ -929,7 +948,9 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
             cur_unresolved = pre_unresolved
             if first_mid_run is None:
                 first_mid_run = cur_mid
-            log(f"  开始组 mid={cur_mid}")
+            if not first_ts:
+                first_ts = cur_ts
+            log(f"  开始组 mid={cur_mid} publish={cur_ts}")
         elif data["mid"] != cur_mid:
             if cur_expected and len(cur_idxs) < cur_expected and cur_backtracks < 4:
                 # 这张卡已经属于下一组，但当前组还没收齐。先记住它，避免
@@ -955,23 +976,22 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
                     log("回不到公众号主页，结束本次（本轮不推进水位线）")
                 break
             cur_mid = data["mid"]
+            cur_ts = int(data.get("publish_ts") or 0)
             anchor = None
             cur_idxs = set()
             cur_expected = 0
             cur_backtracks = 0
             cur_more_tapped = False
             cur_unresolved = False
-            log(f"  开始组 mid={cur_mid}")
+            log(f"  开始组 mid={cur_mid} publish={cur_ts}")
 
-        # 新组的 mid 已经 <= 上次完整前缀：这一组及更旧的更新都已完整扫过，
-        # 不需要再逐篇打开。直接推进 prefix 并结束，避免在已覆盖的旧组上
-        # 因为「余下」展开位置/OCR 问题把整轮卡成未完成。
-        if (not initializing and prefix_mid and cur_mid < prefix_mid
-                and not cur_unresolved):
-            if first_mid_run and first_mid_run > prefix_mid:
-                prefix_mid = first_mid_run
-            store.set_group_state(slug, prefix_mid, init_floor)
-            log(f"  组 mid={cur_mid} 已在上次完整前缀 {prefix_mid} 内，停止")
+        # 按发布时间判断是否到达上次完整边界。mid 不保证随发布时间递增：
+        # 定时/草稿发布的文章可能“发布时间更新、mid 更小”，不能提前跳过。
+        if (not initializing and prefix_ts and cur_ts
+                and cur_ts < prefix_ts and not cur_unresolved):
+            _save_boundary()
+            log(f"  组 mid={cur_mid} publish={cur_ts} 早于完整前缀 "
+                f"publish={prefix_ts}，停止")
             completed = True
             if not back_to_profile(dev, log=log, deadline=deadline, v=v):
                 log("回不到公众号主页，结束本次（本轮不推进水位线）")
@@ -1017,13 +1037,16 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
         if cur_mid is not None and not cur_unresolved and (not cur_expected or len(cur_idxs) >= cur_expected):
             if initializing:
                 init_floor = cur_mid
+                init_floor_ts = cur_ts
                 prefix_mid = first_mid_run or cur_mid
-                log(f"  列表到底：初始化 prefix={prefix_mid} floor={init_floor}")
+                prefix_ts = first_ts or cur_ts
+                log(f"  列表到底：初始化 prefix={prefix_mid} publish={prefix_ts} "
+                    f"floor={init_floor} publish={init_floor_ts}")
             else:
-                if first_mid_run and first_mid_run > prefix_mid:
-                    prefix_mid = first_mid_run
-                log(f"  列表到底：prefix={prefix_mid}")
-            store.set_group_state(slug, prefix_mid, init_floor)
+                _save_boundary()
+                log(f"  列表到底：prefix={prefix_mid} publish={prefix_ts}")
+            store.set_group_state(slug, prefix_mid, init_floor,
+                                  prefix_ts, init_floor_ts)
             completed = True
         elif cur_mid is None and not pre_unresolved:
             log("  列表到底：没有解析到任何文章")
@@ -1037,13 +1060,15 @@ def run_account(dev, v, store, name: str, slug: str, log=None,
 
     hit_limit = int(not completed)
     if completed:
-        log(f"扫描完成：prefix={prefix_mid} floor={init_floor}")
+        log(f"扫描完成：prefix={prefix_mid} publish={prefix_ts} "
+            f"floor={init_floor} publish={init_floor_ts}")
     else:
         log("本轮未完成扫描，prefix/floor 保持不变，稍后重试")
     log(f"结束：打开 {opened} 篇，新增 {new} 篇" + ("（超时收工）" if timed_out else ""))
     return {"new": new, "opened": opened, "hit_limit": hit_limit,
             "timeout": int(timed_out), "completed": int(completed),
             "prefix_mid": prefix_mid, "init_floor_mid": init_floor,
+            "prefix_ts": prefix_ts, "init_floor_ts": init_floor_ts,
             "page_fails": page_fails, "pages_ok": pages_ok}
 
 def latest(dev, v, name: str, count: int = 3, log=None, budget_sec: float = 600.0) -> list[dict]:
