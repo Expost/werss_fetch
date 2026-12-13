@@ -26,7 +26,6 @@ samples/
 .DS_Store
 .idea/
 .vscode/
-apk/assets/bootstrap.tar.gz
 apk/build/
 dist/
 ocr/.env
